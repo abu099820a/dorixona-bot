@@ -2932,7 +2932,9 @@ def appeal_target_keyboard(language: str = "uz"):
     ], resize_keyboard=True)
 
 
-APPEAL_PAROL = "офис"  # Davomat/Tolovlar bilan bir xil umumiy parol
+# Murojaat paroli: Railway → Variables → APPEAL_PAROL; bo'lmasa FIRM_UPLOAD_PAROL; bo'lmasa — "офис".
+# Parol o'zgarsa, oldin kirganlardan ham yangi parol so'raladi.
+APPEAL_PAROL = (os.getenv("APPEAL_PAROL", "") or os.getenv("FIRM_UPLOAD_PAROL", "") or "офис").strip()
 
 
 # ─── Firma otchyotini yuklash (Admin xlsx → Google Sheets) ─────────────────────
@@ -4529,7 +4531,7 @@ async def appeal_menu_enter(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return MENU
 
-    if ctx.user_data.get("appeal_auth"):
+    if ctx.user_data.get("appeal_auth") == APPEAL_PAROL:   # eski parol bilan kirgan bo'lsa — qayta so'raladi
         await update.message.reply_text(
             "📩 *Murojaat*\n\nKimga xabar yubormoqchisiz?" if language == "uz"
             else "📩 *Обращение*\n\nКому хотите отправить сообщение?",
@@ -4558,7 +4560,7 @@ async def appeal_password_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE
         return MENU
 
     if txt == APPEAL_PAROL:
-        ctx.user_data["appeal_auth"] = True
+        ctx.user_data["appeal_auth"] = APPEAL_PAROL
         await update.message.reply_text(
             "📩 *Murojaat*\n\nKimga xabar yubormoqchisiz?" if language == "uz"
             else "📩 *Обращение*\n\nКому хотите отправить сообщение?",
