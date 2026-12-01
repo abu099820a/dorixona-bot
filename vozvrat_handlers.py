@@ -655,7 +655,7 @@ async def show_dorixona_type_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE
     text = (
         "💊 *Dorixonalarga murojaat* — turini tanlang:\n\n"
         f"{BTN_ODDIY} — matnli xabar\n"
-        f"{BTN_VOZVRAT} — skrinshot/Excel → har filialga o'z ro'yxati\n"
+        f"{BTN_VOZVRAT} — fayl yuklang → har filialga o'z ro'yxati\n"
         f"{BTN_PEREMESH} — tayyor Excel → beruvchi va qabul qiluvchiga\n"
         f"{BTN_TASKS} — Claude tayyorlagan ro'yxatlar"
     )
@@ -698,17 +698,9 @@ async def dorixona_type_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["vz_rows"] = []
         ctx.user_data["vz_files"] = 0
         await update.message.reply_text(
-            "📦 *Skladga vozvrat*\n\n"
-            "1️⃣ Dasturdagi jadval *skrinshot(lar)ini* yoki *Excel* faylini yuboring "
-            "(ustunlar: Филиал, Наименование, Кол-во), so'ng "
-            f"*{BTN_TAYYOR}* ni bosing.\n\n"
-            f"2️⃣ Yoki ro'yxatni OSTATOK'dan avtomatik oling:\n"
-            f"*{BTN_BY_POST}* — partiya qaysi postavshikdan kelgan bo'lsa\n"
-            f"*{BTN_BY_PRED}* — spravochnikdagi predstavitelstvo bo'yicha\n\n"
-            "📚 Spravochnikni yangilash uchun «итоговый справочник» (.csv yoki .xlsx) faylini shu yerga yuboring.",
+            "📦 *Skladga vozvrat*\n\n📎 Faylni yuklang.",
             parse_mode="Markdown",
-            reply_markup=ReplyKeyboardMarkup([[BTN_BY_POST, BTN_BY_PRED], [BTN_TAYYOR], [BTN_BEKOR]],
-                                             resize_keyboard=True),
+            reply_markup=ReplyKeyboardMarkup([[BTN_BEKOR]], resize_keyboard=True),
         )
         return VOZVRAT_UPLOAD
 
@@ -746,50 +738,32 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             await _back_to_main(ctx, msg.chat_id, "❌ Bekor qilindi.")
             from bot import MENU
             return MENU
-        if txt in (BTN_BY_POST, BTN_BY_PRED):
-            return await vz_src_start(update, ctx, "post" if txt == BTN_BY_POST else "pred")
-        if txt == BTN_TAYYOR:
-            if not rows:
-                await msg.reply_text("⚠️ Hali hech qanday ma'lumot yuklanmadi. Skrinshot yoki Excel yuboring.")
-                return VOZVRAT_UPLOAD
+        if txt == BTN_TAYYOR and rows:          # eski klaviatura qolgan bo'lsa
             return await _vozvrat_analyze_and_preview(update, ctx)
-        await msg.reply_text(f"📎 Skrinshot yoki Excel yuboring, tugatgach {BTN_TAYYOR} ni bosing.")
+        await msg.reply_text("📎 Faylni yuklang.")
         return VOZVRAT_UPLOAD
 
-    # ── Excel / CSV ──
+    # ── Excel: yuklangan zahoti tahlil qilinadi ──
     doc = msg.document
-    if doc and (doc.file_name or "").lower().endswith((".xlsx", ".xlsm", ".csv")):
+    if doc and (doc.file_name or "").lower().endswith(".csv"):
+        await msg.reply_text("⚠️ Excel (.xlsx) fayl yuklang.")
+        return VOZVRAT_UPLOAD
+    if doc and (doc.file_name or "").lower().endswith((".xlsx", ".xlsm")):
         try:
             f = await ctx.bot.get_file(doc.file_id)
             data = bytes(await f.download_as_bytearray())
-            sprav = parse_spravochnik(data, doc.file_name or "")
-        except Exception:
-            sprav = None
-        if sprav is not None:   # bu — spravochnik fayli
-            from attendance import run_write
-            wait = await msg.reply_text(f"⏳ Spravochnik saqlanmoqda ({len(sprav)} ta tovar)...")
-            ok = await run_write(save_spravochnik, sprav)
-            await wait.edit_text(
-                f"✅ Spravochnik yangilandi: {len(sprav)} ta tovar, "
-                f"{sum(1 for r in sprav if r[3])} tasida predstavitelstvo bor."
-                if ok else "❌ Spravochnikni saqlashda xato (logni tekshiring)."
-            )
-            return VOZVRAT_UPLOAD
-        if (doc.file_name or "").lower().endswith(".csv"):
-            await msg.reply_text("⚠️ CSV faqat spravochnik uchun qabul qilinadi. Vozvrat ro'yxati uchun Excel yuboring.")
-            return VOZVRAT_UPLOAD
-        try:
             new = parse_vozvrat_excel(data)
         except Exception as e:
             await msg.reply_text(f"❌ Excel o'qilmadi: {e}")
             return VOZVRAT_UPLOAD
+        if not new:
+            await msg.reply_text("⚠️ Faylda filial va dori topilmadi "
+                                 "(ustunlar: Филиал, Наименование, Кол-во). Boshqa fayl yuklang.")
+            return VOZVRAT_UPLOAD
         rows.extend(new)
         ctx.user_data["vz_files"] = ctx.user_data.get("vz_files", 0) + 1
-        await msg.reply_text(
-            f"✅ Excel: {len(new)} ta qator o'qildi (jami {len(rows)}).\n"
-            f"Yana yuboring yoki {BTN_TAYYOR} ni bosing."
-        )
-        return VOZVRAT_UPLOAD
+        await msg.reply_text(f"✅ Fayl o'qildi: {len(new)} ta qator. Tahlil qilinmoqda...")
+        return await _vozvrat_analyze_and_preview(update, ctx)
 
     # ── Rasm (photo yoki rasm-fayl) ──
     file_id, mime = None, "image/jpeg"
@@ -798,7 +772,7 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     elif doc and (doc.mime_type or "").startswith("image/"):
         file_id, mime = doc.file_id, doc.mime_type
     if not file_id:
-        await msg.reply_text("⚠️ Faqat skrinshot (rasm) yoki Excel (.xlsx) qabul qilinadi.")
+        await msg.reply_text("📎 Faylni yuklang (Excel .xlsx).")
         return VOZVRAT_UPLOAD
 
     wait = await msg.reply_text("🔍 Skrinshot tahlil qilinmoqda...")
@@ -821,15 +795,15 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         await wait.edit_text(f"❌ Tahlil xatosi: {e}")
         raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
 
+    if not new:
+        await wait.edit_text("⚠️ Rasmda filial va dori topilmadi. Excel fayl yuklang.")
+        raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
     rows.extend(new)
     ctx.user_data["vz_files"] = ctx.user_data.get("vz_files", 0) + 1
-    filials = len({r["filial"] for r in new})
-    await wait.edit_text(
-        f"✅ Skrinshot #{ctx.user_data['vz_files']}: {len(new)} ta qator, {filials} ta filial "
-        f"(jami {len(rows)} qator).\nYana yuboring yoki {BTN_TAYYOR} ni bosing."
-    )
+    await wait.edit_text(f"✅ {len(new)} ta qator o'qildi. Tahlil qilinmoqda...")
+    nxt = await _vozvrat_analyze_and_preview(update, ctx)
     # Boshqa (OCR) rasm handleri ishlamasligi uchun to'xtatamiz
-    raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
+    raise ApplicationHandlerStop(nxt)
 
 
 async def _vozvrat_analyze_and_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -1614,9 +1588,13 @@ CV_HEADERS = ["Topshiriq ID", "Turi", "Sarlavha", "Filial (qayerdan)", "Dori", "
               "Qayerga (peremesh)", "Izoh", "Holat", "Yaratildi"]
 
 
+CV_SHEET_ID = (os.getenv("CV_SHEET_ID", "").strip()
+               or "1VYfqgrbyh0DDZ9NyqyXLfFFtzidMhCswF-eQCjFq8bw")   # OSTATOK_SALE → Claude_vazifa
+
+
 def _cv_ws():
     from salary_handlers import _get_client
-    sh = _get_client().open_by_key(_ostatok_sheet_id())
+    sh = _get_client().open_by_key(CV_SHEET_ID)
     try:
         return sh.worksheet(CV_WS)
     except Exception:
@@ -1750,16 +1728,6 @@ def get_vozvrat_states() -> dict:
         VOZVRAT_CONFIRM: [
             CallbackQueryHandler(vozvrat_confirm_callback, pattern="^vz:"),
             MessageHandler(filters.TEXT & ~filters.COMMAND, vozvrat_confirm_text_handler),
-        ],
-        VZ_SRC_SEARCH: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_search_handler),
-        ],
-        VZ_SRC_PICK: [
-            CallbackQueryHandler(vz_src_pick_callback, pattern="^vz[sf]:"),
-            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_search_handler),
-        ],
-        VZ_SRC_DATE: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_date_handler),
         ],
         CV_PICK: [
             CallbackQueryHandler(cv_pick_callback, pattern="^cvt:"),
