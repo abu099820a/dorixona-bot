@@ -1,3 +1,11 @@
+# --- Google kaliti: Railway dagi GOOGLE_CREDENTIALS dan credentials.json yaratish ---
+import os
+_creds = os.getenv("GOOGLE_CREDENTIALS")
+if _creds and not os.path.exists("credentials.json"):
+    with open("credentials.json", "w", encoding="utf-8") as _f:
+        _f.write(_creds)
+# -------------------------------------------------------------------------------
+
 import math, io, re
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 import pandas as pd
@@ -40,7 +48,7 @@ import os
 from dotenv import load_dotenv
 load_dotenv()
 
-TOKEN = os.getenv("TOKEN", "8837024109:AAGFZP5akA2nPo0RugVCCbEl2wgoe9N5_Uo")
+TOKEN = os.getenv("TOKEN", "")
 EXCEL_FILE = "dorixonalar.xlsx"
 FILIALLAR_FILE = "filiallar.xlsx"
 SHEETS_ID = os.getenv("SHEETS_ID", "1CfuogH-yY--y5kiBK0qXsl5AFi_Hmzj_onWcA-Qyvco")
