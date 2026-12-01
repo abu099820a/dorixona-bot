@@ -1,6 +1,24 @@
-# --- Google kaliti: Railway dagi GOOGLE_CREDENTIALS dan credentials.json yaratish ---
+# --- Railway o'zgaruvchilarini tozalash va tekshirish -------------------------
 import os
-_creds = os.getenv("GOOGLE_CREDENTIALS")
+# Nom yoki qiymat oxirida qolib ketgan bo'sh joy / Tab ni olib tashlash
+for _k, _v in list(os.environ.items()):
+    _ks, _vs = _k.strip(), _v.strip()
+    if _ks != _k or _vs != _v:
+        os.environ[_ks] = _vs
+# Dorixonalar va filiallar jadvali bo'sh bo'lsa -> dorixonalar_yangi
+_DEFAULT_SHEET = os.environ.get("SHEETS_ID") or "1CfuogH-yY--y5kiBK0qXsl5AFi_Hmzj_onWcA-Qyvco"
+for _k in ("PHARMACY_SHEET_ID", "FILIALLAR_SHEET_ID"):
+    if not os.environ.get(_k):
+        os.environ[_k] = _DEFAULT_SHEET
+# Logga: qaysi o'zgaruvchilar bo'sh (qiymatlar chiqmaydi, faqat nomlar)
+_REQUIRED = ["TOKEN", "GOOGLE_CREDENTIALS", "PHARMACY_SHEET_ID", "FILIALLAR_SHEET_ID",
+             "ATTENDANCE_SHEET_ID", "OSTATOK_SHEET_ID", "SALARY_SHEET_ID", "FIRMS_SHEET_ID"]
+_missing = [k for k in _REQUIRED if not os.environ.get(k)]
+print(f"[ENV] Bo'sh o'zgaruvchilar: {_missing or 'yoq, hammasi bor'}", flush=True)
+print(f"[ENV] PHARMACY_SHEET_ID uzunligi: {len(os.environ.get('PHARMACY_SHEET_ID', ''))} (44 bo'lishi kerak)", flush=True)
+
+# --- Google kaliti: GOOGLE_CREDENTIALS dan credentials.json yaratish ---------
+_creds = os.environ.get("GOOGLE_CREDENTIALS")
 if _creds and not os.path.exists("credentials.json"):
     with open("credentials.json", "w", encoding="utf-8") as _f:
         _f.write(_creds)
