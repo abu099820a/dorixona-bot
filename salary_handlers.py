@@ -23,7 +23,10 @@ import asyncio
 import zipfile
 import logging
 
-from telegram import Update
+from telegram import (
+    Update, ReplyKeyboardMarkup, ReplyKeyboardRemove,
+    InlineKeyboardMarkup, InlineKeyboardButton, KeyboardButton,
+)
 from telegram.ext import (
     MessageHandler, CommandHandler, CallbackQueryHandler,
     ContextTypes, filters, ConversationHandler,
