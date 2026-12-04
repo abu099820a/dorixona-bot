@@ -282,22 +282,35 @@ async def admin_list_enter(update, ctx):
     if uid != SUPER_ADMIN_ID:
         return None
 
+    # "Adminlar" varag'ida qo'lda qilingan o'zgarishlar (* belgilar) shu zahoti kuchga kirsin
+    await run_read(reload_admin_permissions)
     admins = await run_read(get_admin_list_from_sheet)
+    # DIQQAT: panel kalitlarida "_" bor (hisobot_olish ...) — Markdown'da xabar rad etilib,
+    # bot javob bermay qolardi. Shuning uchun hammasi chiroyli nomga o'giriladi va
+    # xato bo'lsa oddiy matn bilan yuboriladi.
     panel_name_map = {
         "davomat": "Davomat", "royxat": "Ro'yxat",
-        "hisobot": "Hisobot", "eksklyuziv": "Eksklyuziv", "murojaat": "Murojaat",
+        "hisobot_olish": "Hisobot olish", "hisobot_yuklash": "Hisobot yuklash",
+        "firma_qoshish": "Firma qo'shish", "hisobot": "Hisobot",
+        "eksklyuziv": "Eksklyuziv", "murojaat": "Murojaat",
     }
     lines = [f"👑 Super admin: {SUPER_ADMIN_ID} (siz)"]
     for tid, name, panels in admins:
-        panel_str = ", ".join(panel_name_map.get(p, p) for p in sorted(panels)) if panels else "—"
+        panel_str = ", ".join(panel_name_map.get(p, p.replace("_", " ")) for p in sorted(panels)) if panels else "—"
         lines.append(f"👤 {name} — `{tid}`\n   Panellar: {panel_str}")
     text = "*👥 Adminlar ro'yxati:*\n\n" + "\n".join(lines) if language == "uz" \
         else "*👥 Список админов:*\n\n" + "\n".join(lines)
 
-    await update.message.reply_text(
-        text, parse_mode="Markdown",
-        reply_markup=admin_list_keyboard(language)
-    )
+    try:
+        await update.message.reply_text(
+            text, parse_mode="Markdown",
+            reply_markup=admin_list_keyboard(language)
+        )
+    except Exception:
+        await update.message.reply_text(
+            text.replace("*", "").replace("`", ""),
+            reply_markup=admin_list_keyboard(language)
+        )
     return ADMIN_LIST_STATE
 
 
