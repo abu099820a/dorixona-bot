@@ -126,8 +126,10 @@ def _get_client():
 # "Adminlar" varaq tuzilishi:
 #   A: TelegramID | B: Ismi | C: Davomat | D: Ro'yxat |
 #   E: Hisobot olish | F: Hisobot yuklash | G: Firma qo'shish |
-#   H: Eksklyuziv | I: Murojaat
+#   H: Eksklyuziv | I: Murojaat | J: Email (ixtiyoriy)
 # Panel * belgisi bo'lgan ustun o'sha adminga ko'rinadi.
+# J: Email — adminning Claude'ga kiradigan Gmail'i. Claude «Claude_vazifa» varag'ining
+#    «Kim yaratdi» ustuniga Telegram ID o'rniga shu email'ni yozsa ham bo'ladi.
 PANEL_COLS = {
     "davomat":         2,   # ustun indeksi (0-indexed)
     "royxat":          3,
@@ -208,6 +210,22 @@ def has_panel(uid: int, panel: str) -> bool:
     if uid == SUPER_ADMIN_ID:
         return True
     return panel in ADMIN_PERMISSIONS.get(uid, set())
+
+
+ADMIN_EMAIL_COL = 9   # J ustun (0-indexed). PANEL_HEADERS ga qo'shilmaydi — resize ishlamasin.
+
+
+def get_admin_email_map() -> dict:
+    """{'email@gmail.com': telegram_id} — «Adminlar» varag'ining J (Email) ustunidan."""
+    out = {}
+    try:
+        for row in _get_adminlar_ws().get_all_values()[1:]:
+            if len(row) > ADMIN_EMAIL_COL and row[0].strip().lstrip("-").isdigit():
+                for em in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", row[ADMIN_EMAIL_COL]):
+                    out[em.lower()] = int(row[0].strip())
+    except Exception as e:
+        logger.error(f"[ADMIN] get_admin_email_map xato: {e}")
+    return out
 
 
 def add_admin_to_sheet(telegram_id: int, name: str) -> bool:

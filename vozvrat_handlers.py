@@ -1578,14 +1578,18 @@ async def peremesh_confirm_callback(update: Update, ctx: ContextTypes.DEFAULT_TY
 #
 # "Claude_vazifa" varag'i (OSTATOK turgan jadvalda). Har bir qator — bitta pozitsiya:
 #   A Topshiriq ID | B Turi (vozvrat / peremesh) | C Sarlavha | D Filial (qayerdan) |
-#   E Dori | F Soni | G Qayerga (faqat peremesh) | H Izoh | I Holat | J Yaratildi
+#   E Dori | F Soni | G Qayerga (faqat peremesh) | H Izoh | I Holat | J Yaratildi |
+#   K Kim yaratdi — Telegram ID yoki Email (Adminlar varag'ining J ustunidagi);
+#     bir nechta bo'lsa vergul bilan
+# Har bir admin faqat K ustunida o'z ID si turgan topshiriqlarni ko'radi.
+# Super admin hammasini ko'radi; K bo'sh bo'lsa — faqat super admin ko'radi.
 # Holat bo'sh yoki "yangi" — hali yuborilmagan. Bot yuborgach "yuborildi ..." yozadi.
 # Filial nomi 1C dagidek yoki filial raqami bilan ("48" / "48 - ШАХРИСТАНСКИЙ") yozilishi mumkin.
 
 CV_PICK = 598
 CV_WS = "Claude_vazifa"
 CV_HEADERS = ["Topshiriq ID", "Turi", "Sarlavha", "Filial (qayerdan)", "Dori", "Soni",
-              "Qayerga (peremesh)", "Izoh", "Holat", "Yaratildi"]
+              "Qayerga (peremesh)", "Izoh", "Holat", "Yaratildi", "Kim yaratdi (Telegram ID / Email)"]
 
 
 CV_SHEET_ID = (os.getenv("CV_SHEET_ID", "").strip()
@@ -1603,19 +1607,41 @@ def _cv_ws():
         return ws
 
 
-def cv_load_tasks() -> "OrderedDict":
-    """Yuborilmagan topshiriqlar: {id: {"turi", "sarlavha", "rows": [(row_no, filial, dori, soni, ga, izoh)]}}"""
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _cv_owner_ids(cell: str, email_map: dict = None) -> set:
+    """K ustuni → Telegram ID lar. Email bo'lsa — Adminlar varag'idagi J ustun orqali ID ga."""
+    txt = str(cell or "")
+    ids = {int(x) for x in re.findall(r"(?<![\w.@])\d{5,}(?![\w@])", txt)}
+    for em in _EMAIL_RE.findall(txt):
+        tid = (email_map or {}).get(em.lower())
+        if tid:
+            ids.add(tid)
+    return ids
+
+
+def cv_load_tasks(uid: int = None) -> "OrderedDict":
+    """Yuborilmagan topshiriqlar: {id: {"turi", "sarlavha", "egalar", "rows": [(row_no, filial, dori, soni, ga, izoh)]}}
+    uid berilsa — faqat shu admin yaratgan (K ustunida ID si bor) topshiriqlar. Super admin — hammasi."""
+    from salary_handlers import SUPER_ADMIN_ID, get_admin_email_map
     vals = _cv_ws().get_all_values()
+    email_map = get_admin_email_map() if any(
+        "@" in (r[10] if len(r) > 10 else "") for r in vals[1:]) else {}
     tasks = OrderedDict()
     for i, r in enumerate(vals[1:], start=2):
         r = (r + [""] * len(CV_HEADERS))[:len(CV_HEADERS)]
         tid, turi, sarl, fil, dori, soni, ga, izoh, holat = [x.strip() for x in r[:9]]
+        egalar = _cv_owner_ids(r[10], email_map)
         if not tid or not dori or (holat and holat.lower() != "yangi"):
+            continue
+        if uid is not None and uid != SUPER_ADMIN_ID and uid not in egalar:
             continue
         q = _to_num(soni)
         if not q:
             continue
-        t = tasks.setdefault(tid, {"turi": turi.lower(), "sarlavha": sarl, "rows": []})
+        t = tasks.setdefault(tid, {"turi": turi.lower(), "sarlavha": sarl, "egalar": set(), "rows": []})
+        t["egalar"] |= egalar
         if sarl and not t["sarlavha"]:
             t["sarlavha"] = sarl
         t["rows"].append((i, fil, dori, q, ga, izoh))
@@ -1636,20 +1662,36 @@ async def cv_list_tasks(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     from attendance import run_read
     wait = await update.message.reply_text("⏳ Tayyor topshiriqlar o'qilmoqda...")
     try:
-        tasks = await run_read(cv_load_tasks)
+        uid = update.effective_user.id
+        tasks = await run_read(cv_load_tasks, uid)
     except Exception as e:
         await wait.edit_text(f"❌ «{CV_WS}» varag'ini o'qib bo'lmadi: {e}")
         return APPEAL_DORIXONA_TYPE
     if not tasks:
-        await wait.edit_text("📭 Hozircha yangi topshiriq yo'q.\n"
-                             "Claude'dan so'rang — u ro'yxatni «Claude_vazifa» varag'iga yozadi.")
+        await wait.edit_text("📭 Sizga tegishli yangi topshiriq yo'q.\n"
+                             "Claude'dan so'rang — u ro'yxatni «Claude_vazifa» varag'iga yozadi.\n"
+                             f"«Kim yaratdi» ustuniga sizning ID ({uid}) yoki «Adminlar» "
+                             "varag'idagi Email'ingiz yozilgan bo'lishi kerak.")
         return APPEAL_DORIXONA_TYPE
     ctx.user_data["cv_tasks"] = tasks
+    from salary_handlers import SUPER_ADMIN_ID
+    names = {}
+    if uid == SUPER_ADMIN_ID:
+        try:
+            from salary_handlers import get_admin_list_from_sheet
+            names = {tid_: nm for tid_, nm, _ in await run_read(get_admin_list_from_sheet)}
+        except Exception:
+            names = {}
     kb, lines = [], ["📥 *Tayyor topshiriqlar:*\n"]
     for n, (tid, t) in enumerate(tasks.items()):
         icon = "🔄" if t["turi"].startswith("peremesh") else "📦"
         fil = len({r[1] for r in t["rows"]})
-        lines.append(f"{icon} *{tid}* — {t['sarlavha'] or t['turi']}\n    {len(t['rows'])} ta pozitsiya, {fil} ta filial")
+        kim = ""
+        if uid == SUPER_ADMIN_ID:
+            egalar = [e for e in t.get("egalar", ()) if e != SUPER_ADMIN_ID]
+            if egalar:
+                kim = "\n    👤 " + ", ".join(str(names.get(e, e)) for e in egalar)
+        lines.append(f"{icon} *{tid}* — {t['sarlavha'] or t['turi']}\n    {len(t['rows'])} ta pozitsiya, {fil} ta filial{kim}")
         kb.append([InlineKeyboardButton(f"{icon} {tid}", callback_data=f"cvt:{n}")])
     kb.append([InlineKeyboardButton("❌ Bekor", callback_data="cvt:x")])
     text = "\n".join(lines)
