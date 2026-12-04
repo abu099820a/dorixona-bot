@@ -340,9 +340,11 @@ async def admin_list_handler(update, ctx):
 
     elif txt == add_txt:
         await update.message.reply_text(
-            "Yangi adminning *Telegram ID* sini yuboring:\n_(Botga /start bosgan bo'lishi kerak)_"
+            "Yangi adminning *Telegram ID* sini yozing, *kontaktini* yuboring "
+            "yoki uning biror xabarini *forward* qiling:\n_(Botga /start bosgan bo'lishi kerak)_"
             if language == "uz" else
-            "Введите *Telegram ID* нового админа:\n_(Должен был нажать /start боту)_",
+            "Отправьте *Telegram ID* нового админа, его *контакт* "
+            "или *перешлите* его сообщение:\n_(Должен был нажать /start боту)_",
             parse_mode="Markdown",
             reply_markup=ReplyKeyboardMarkup([["⬅️ Orqaga" if language == "uz" else "⬅️ Назад"]],
                                               resize_keyboard=True)
@@ -374,34 +376,75 @@ async def admin_list_handler(update, ctx):
 
 async def admin_new_id_handler(update, ctx):
     language = ctx.user_data.get("lang", "uz")
-    txt = update.message.text.strip()
+    msg = update.message
     back_txt = "⬅️ Orqaga" if language == "uz" else "⬅️ Назад"
+    suggested_name = ""
 
-    if txt == back_txt:
-        return await admin_list_enter(update, ctx)
-
-    try:
-        new_id = int(txt.lstrip("-"))
-    except ValueError:
-        await update.message.reply_text("❌ Faqat raqam kiriting (masalan: 123456789)")
-        return ADMIN_NEW_ID
+    # 1) Kontakt yuborilgan bo'lsa — undan Telegram ID olinadi
+    if msg.contact:
+        new_id = msg.contact.user_id
+        suggested_name = " ".join(x for x in [msg.contact.first_name, msg.contact.last_name] if x).strip()
+        if not new_id:
+            await msg.reply_text(
+                "❌ Bu kontaktda Telegram ID yo'q (raqam Telegram'ga ulanmagan yoki "
+                "telefoningizda saqlanmagan).\nID raqamini yozib yuboring yoki "
+                "xodimning xabarini forward qiling."
+                if language == "uz" else
+                "❌ В этом контакте нет Telegram ID.\nОтправьте ID цифрами или перешлите сообщение сотрудника."
+            )
+            return ADMIN_NEW_ID
+    # 2) Xodimning xabari forward qilingan bo'lsa
+    elif (getattr(msg, "forward_date", None) or getattr(msg, "forward_origin", None)
+          or getattr(msg, "forward_sender_name", None)):
+        sender = getattr(msg, "forward_from", None)          # PTB 20.x
+        if sender is None and getattr(msg, "forward_origin", None) is not None:
+            sender = getattr(msg.forward_origin, "sender_user", None)   # PTB 21+
+        if not sender:
+            await msg.reply_text(
+                "❌ Xodim maxfiylik sozlamasi tufayli ID ko'rinmadi.\nKontakt yoki ID raqamini yuboring."
+                if language == "uz" else
+                "❌ ID скрыт настройками приватности.\nОтправьте контакт или ID цифрами."
+            )
+            return ADMIN_NEW_ID
+        new_id = sender.id
+        suggested_name = (sender.full_name or "").strip()
+    # 3) Oddiy matn — ID raqam
+    else:
+        txt = (msg.text or "").strip()
+        if txt == back_txt:
+            return await admin_list_enter(update, ctx)
+        try:
+            new_id = int(txt.lstrip("-"))
+        except ValueError:
+            await msg.reply_text(
+                "❌ ID raqamini (masalan: 123456789) yoki kontaktni yuboring."
+                if language == "uz" else
+                "❌ Отправьте ID цифрами (например: 123456789) или контакт."
+            )
+            return ADMIN_NEW_ID
 
     if new_id == SUPER_ADMIN_ID:
         await update.message.reply_text("✅ Bu allaqachon super admin.")
         return ADMIN_LIST_STATE
 
     ctx.user_data["new_admin_id"] = new_id
+    kb_rows = [[suggested_name]] if suggested_name else []
+    kb_rows.append([back_txt])
     await update.message.reply_text(
-        f"ID: `{new_id}`\n\nAdmin *ismini* kiriting:" if language == "uz"
-        else f"ID: `{new_id}`\n\nВведите *имя* админа:",
-        parse_mode="Markdown"
+        f"ID: `{new_id}`\n\nAdmin *ismini* kiriting"
+        + (" yoki pastdagi tugmani bosing:" if suggested_name else ":")
+        if language == "uz" else
+        f"ID: `{new_id}`\n\nВведите *имя* админа"
+        + (" или нажмите кнопку ниже:" if suggested_name else ":"),
+        parse_mode="Markdown",
+        reply_markup=ReplyKeyboardMarkup(kb_rows, resize_keyboard=True)
     )
     return ADMIN_NEW_NAME
 
 
 async def admin_new_name_handler(update, ctx):
     language = ctx.user_data.get("lang", "uz")
-    txt = update.message.text.strip()
+    txt = (update.message.text or "").strip()
     back_txt = "⬅️ Orqaga" if language == "uz" else "⬅️ Назад"
 
     if txt == back_txt:
@@ -447,7 +490,8 @@ def get_admin_mgmt_states():
     from telegram.ext import MessageHandler, CallbackQueryHandler, filters
     return {
         ADMIN_LIST_STATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_list_handler)],
-        ADMIN_NEW_ID:     [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_new_id_handler)],
+        ADMIN_NEW_ID:     [MessageHandler((filters.TEXT | filters.CONTACT | filters.FORWARDED) & ~filters.COMMAND,
+                                          admin_new_id_handler)],
         ADMIN_NEW_NAME:   [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_new_name_handler)],
     }
 
