@@ -605,7 +605,7 @@ def _report_xlsx(results: list, detail_header: list, detail_rows: list, title: s
 async def _back_to_main(ctx, chat_id: int, text: str = "📋 Asosiy menyu"):
     from bot import main_keyboard, get_lang
     for k in ("vz_rows", "vz_plan", "vz_base", "pm_rows", "pm_plan", "pm_base", "vz_files",
-              "vz_title", "vz_sklad", "vz_src", "vz_src_opts", "vz_src_pick", "cv_task_id", "cv_tasks", "pm_title"):
+              "vz_title", "vz_sklad", "vz_src", "vz_src_opts", "vz_src_pick", "cv_task_id", "cv_tasks", "cv_ws", "pm_title"):
         ctx.user_data.pop(k, None)
     await ctx.bot.send_message(chat_id=chat_id, text=text, reply_markup=main_keyboard(get_lang(ctx)))
 
@@ -655,7 +655,7 @@ async def show_dorixona_type_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE
     text = (
         "💊 *Dorixonalarga murojaat* — turini tanlang:\n\n"
         f"{BTN_ODDIY} — matnli xabar\n"
-        f"{BTN_VOZVRAT} — fayl yuklang → har filialga o'z ro'yxati\n"
+        f"{BTN_VOZVRAT} — skrinshot/Excel → har filialga o'z ro'yxati\n"
         f"{BTN_PEREMESH} — tayyor Excel → beruvchi va qabul qiluvchiga\n"
         f"{BTN_TASKS} — Claude tayyorlagan ro'yxatlar"
     )
@@ -698,9 +698,17 @@ async def dorixona_type_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["vz_rows"] = []
         ctx.user_data["vz_files"] = 0
         await update.message.reply_text(
-            "📦 *Skladga vozvrat*\n\n📎 Faylni yuklang.",
+            "📦 *Skladga vozvrat*\n\n"
+            "1️⃣ Dasturdagi jadval *skrinshot(lar)ini* yoki *Excel* faylini yuboring "
+            "(ustunlar: Филиал, Наименование, Кол-во), so'ng "
+            f"*{BTN_TAYYOR}* ni bosing.\n\n"
+            f"2️⃣ Yoki ro'yxatni OSTATOK'dan avtomatik oling:\n"
+            f"*{BTN_BY_POST}* — partiya qaysi postavshikdan kelgan bo'lsa\n"
+            f"*{BTN_BY_PRED}* — spravochnikdagi predstavitelstvo bo'yicha\n\n"
+            "📚 Spravochnikni yangilash uchun «итоговый справочник» (.csv yoki .xlsx) faylini shu yerga yuboring.",
             parse_mode="Markdown",
-            reply_markup=ReplyKeyboardMarkup([[BTN_BEKOR]], resize_keyboard=True),
+            reply_markup=ReplyKeyboardMarkup([[BTN_BY_POST, BTN_BY_PRED], [BTN_TAYYOR], [BTN_BEKOR]],
+                                             resize_keyboard=True),
         )
         return VOZVRAT_UPLOAD
 
@@ -738,32 +746,50 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
             await _back_to_main(ctx, msg.chat_id, "❌ Bekor qilindi.")
             from bot import MENU
             return MENU
-        if txt == BTN_TAYYOR and rows:          # eski klaviatura qolgan bo'lsa
+        if txt in (BTN_BY_POST, BTN_BY_PRED):
+            return await vz_src_start(update, ctx, "post" if txt == BTN_BY_POST else "pred")
+        if txt == BTN_TAYYOR:
+            if not rows:
+                await msg.reply_text("⚠️ Hali hech qanday ma'lumot yuklanmadi. Skrinshot yoki Excel yuboring.")
+                return VOZVRAT_UPLOAD
             return await _vozvrat_analyze_and_preview(update, ctx)
-        await msg.reply_text("📎 Faylni yuklang.")
+        await msg.reply_text(f"📎 Skrinshot yoki Excel yuboring, tugatgach {BTN_TAYYOR} ni bosing.")
         return VOZVRAT_UPLOAD
 
-    # ── Excel: yuklangan zahoti tahlil qilinadi ──
+    # ── Excel / CSV ──
     doc = msg.document
-    if doc and (doc.file_name or "").lower().endswith(".csv"):
-        await msg.reply_text("⚠️ Excel (.xlsx) fayl yuklang.")
-        return VOZVRAT_UPLOAD
-    if doc and (doc.file_name or "").lower().endswith((".xlsx", ".xlsm")):
+    if doc and (doc.file_name or "").lower().endswith((".xlsx", ".xlsm", ".csv")):
         try:
             f = await ctx.bot.get_file(doc.file_id)
             data = bytes(await f.download_as_bytearray())
+            sprav = parse_spravochnik(data, doc.file_name or "")
+        except Exception:
+            sprav = None
+        if sprav is not None:   # bu — spravochnik fayli
+            from attendance import run_write
+            wait = await msg.reply_text(f"⏳ Spravochnik saqlanmoqda ({len(sprav)} ta tovar)...")
+            ok = await run_write(save_spravochnik, sprav)
+            await wait.edit_text(
+                f"✅ Spravochnik yangilandi: {len(sprav)} ta tovar, "
+                f"{sum(1 for r in sprav if r[3])} tasida predstavitelstvo bor."
+                if ok else "❌ Spravochnikni saqlashda xato (logni tekshiring)."
+            )
+            return VOZVRAT_UPLOAD
+        if (doc.file_name or "").lower().endswith(".csv"):
+            await msg.reply_text("⚠️ CSV faqat spravochnik uchun qabul qilinadi. Vozvrat ro'yxati uchun Excel yuboring.")
+            return VOZVRAT_UPLOAD
+        try:
             new = parse_vozvrat_excel(data)
         except Exception as e:
             await msg.reply_text(f"❌ Excel o'qilmadi: {e}")
             return VOZVRAT_UPLOAD
-        if not new:
-            await msg.reply_text("⚠️ Faylda filial va dori topilmadi "
-                                 "(ustunlar: Филиал, Наименование, Кол-во). Boshqa fayl yuklang.")
-            return VOZVRAT_UPLOAD
         rows.extend(new)
         ctx.user_data["vz_files"] = ctx.user_data.get("vz_files", 0) + 1
-        await msg.reply_text(f"✅ Fayl o'qildi: {len(new)} ta qator. Tahlil qilinmoqda...")
-        return await _vozvrat_analyze_and_preview(update, ctx)
+        await msg.reply_text(
+            f"✅ Excel: {len(new)} ta qator o'qildi (jami {len(rows)}).\n"
+            f"Yana yuboring yoki {BTN_TAYYOR} ni bosing."
+        )
+        return VOZVRAT_UPLOAD
 
     # ── Rasm (photo yoki rasm-fayl) ──
     file_id, mime = None, "image/jpeg"
@@ -772,7 +798,7 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     elif doc and (doc.mime_type or "").startswith("image/"):
         file_id, mime = doc.file_id, doc.mime_type
     if not file_id:
-        await msg.reply_text("📎 Faylni yuklang (Excel .xlsx).")
+        await msg.reply_text("⚠️ Faqat skrinshot (rasm) yoki Excel (.xlsx) qabul qilinadi.")
         return VOZVRAT_UPLOAD
 
     wait = await msg.reply_text("🔍 Skrinshot tahlil qilinmoqda...")
@@ -795,15 +821,15 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
         await wait.edit_text(f"❌ Tahlil xatosi: {e}")
         raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
 
-    if not new:
-        await wait.edit_text("⚠️ Rasmda filial va dori topilmadi. Excel fayl yuklang.")
-        raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
     rows.extend(new)
     ctx.user_data["vz_files"] = ctx.user_data.get("vz_files", 0) + 1
-    await wait.edit_text(f"✅ {len(new)} ta qator o'qildi. Tahlil qilinmoqda...")
-    nxt = await _vozvrat_analyze_and_preview(update, ctx)
+    filials = len({r["filial"] for r in new})
+    await wait.edit_text(
+        f"✅ Skrinshot #{ctx.user_data['vz_files']}: {len(new)} ta qator, {filials} ta filial "
+        f"(jami {len(rows)} qator).\nYana yuboring yoki {BTN_TAYYOR} ni bosing."
+    )
     # Boshqa (OCR) rasm handleri ishlamasligi uchun to'xtatamiz
-    raise ApplicationHandlerStop(nxt)
+    raise ApplicationHandlerStop(VOZVRAT_UPLOAD)
 
 
 async def _vozvrat_analyze_and_preview(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -1578,79 +1604,67 @@ async def peremesh_confirm_callback(update: Update, ctx: ContextTypes.DEFAULT_TY
 #
 # "Claude_vazifa" varag'i (OSTATOK turgan jadvalda). Har bir qator — bitta pozitsiya:
 #   A Topshiriq ID | B Turi (vozvrat / peremesh) | C Sarlavha | D Filial (qayerdan) |
-#   E Dori | F Soni | G Qayerga (faqat peremesh) | H Izoh | I Holat | J Yaratildi |
-#   K Kim yaratdi — Telegram ID yoki Email (Adminlar varag'ining J ustunidagi);
-#     bir nechta bo'lsa vergul bilan
-# Har bir admin faqat K ustunida o'z ID si turgan topshiriqlarni ko'radi.
-# Super admin hammasini ko'radi; K bo'sh bo'lsa — faqat super admin ko'radi.
+#   E Dori | F Soni | G Qayerga (faqat peremesh) | H Izoh | I Holat | J Yaratildi
 # Holat bo'sh yoki "yangi" — hali yuborilmagan. Bot yuborgach "yuborildi ..." yozadi.
 # Filial nomi 1C dagidek yoki filial raqami bilan ("48" / "48 - ШАХРИСТАНСКИЙ") yozilishi mumkin.
 
 CV_PICK = 598
 CV_WS = "Claude_vazifa"
 CV_HEADERS = ["Topshiriq ID", "Turi", "Sarlavha", "Filial (qayerdan)", "Dori", "Soni",
-              "Qayerga (peremesh)", "Izoh", "Holat", "Yaratildi", "Kim yaratdi (Telegram ID / Email)"]
+              "Qayerga (peremesh)", "Izoh", "Holat", "Yaratildi"]
 
 
-CV_SHEET_ID = (os.getenv("CV_SHEET_ID", "").strip()
-               or "1VYfqgrbyh0DDZ9NyqyXLfFFtzidMhCswF-eQCjFq8bw")   # OSTATOK_SALE → Claude_vazifa
+def cv_ws_name(uid: int) -> str:
+    """Har bir admin o'z varag'idan o'qiydi.
+    Adminlar varag'ida "Vazifa varag'i" ustuni to'ldirilgan bo'lsa — o'sha nom,
+    bo'lmasa "Vazifa - <Ismi>". Bosh admin va ro'yxatda yo'qlar -> "Claude_vazifa"."""
+    from salary_handlers import _get_adminlar_ws
+    rows = _get_adminlar_ws().get_all_values()
+    head = [h.strip().lower() for h in (rows[0] if rows else [])]
+    col = head.index("vazifa varag'i") if "vazifa varag'i" in head else None
+    for r in rows[1:]:
+        if not r or r[0].strip() != str(uid):
+            continue
+        if col is not None and len(r) > col and r[col].strip():
+            return r[col].strip()[:90]
+        name = r[1].strip() if len(r) > 1 else ""
+        return f"Vazifa - {name or uid}"[:90]
+    return CV_WS
 
 
-def _cv_ws():
+def _cv_ws(ws_name: str = CV_WS):
     from salary_handlers import _get_client
-    sh = _get_client().open_by_key(CV_SHEET_ID)
+    sh = _get_client().open_by_key(_ostatok_sheet_id())
     try:
-        return sh.worksheet(CV_WS)
+        return sh.worksheet(ws_name)
     except Exception:
-        ws = sh.add_worksheet(title=CV_WS, rows=1000, cols=len(CV_HEADERS))
+        ws = sh.add_worksheet(title=ws_name, rows=1000, cols=len(CV_HEADERS))
         ws.append_row(CV_HEADERS)
         return ws
 
 
-_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-
-
-def _cv_owner_ids(cell: str, email_map: dict = None) -> set:
-    """K ustuni → Telegram ID lar. Email bo'lsa — Adminlar varag'idagi J ustun orqali ID ga."""
-    txt = str(cell or "")
-    ids = {int(x) for x in re.findall(r"(?<![\w.@])\d{5,}(?![\w@])", txt)}
-    for em in _EMAIL_RE.findall(txt):
-        tid = (email_map or {}).get(em.lower())
-        if tid:
-            ids.add(tid)
-    return ids
-
-
-def cv_load_tasks(uid: int = None) -> "OrderedDict":
-    """Yuborilmagan topshiriqlar: {id: {"turi", "sarlavha", "egalar", "rows": [(row_no, filial, dori, soni, ga, izoh)]}}
-    uid berilsa — faqat shu admin yaratgan (K ustunida ID si bor) topshiriqlar. Super admin — hammasi."""
-    from salary_handlers import SUPER_ADMIN_ID, get_admin_email_map
-    vals = _cv_ws().get_all_values()
-    email_map = get_admin_email_map() if any(
-        "@" in (r[10] if len(r) > 10 else "") for r in vals[1:]) else {}
+def cv_load_tasks(ws_name: str = CV_WS) -> "OrderedDict":
+    """Yuborilmagan topshiriqlar: {id: {"turi", "sarlavha", "rows": [(row_no, filial, dori, soni, ga, izoh)]}}"""
+    vals = _cv_ws(ws_name).get_all_values()
     tasks = OrderedDict()
     for i, r in enumerate(vals[1:], start=2):
         r = (r + [""] * len(CV_HEADERS))[:len(CV_HEADERS)]
         tid, turi, sarl, fil, dori, soni, ga, izoh, holat = [x.strip() for x in r[:9]]
-        egalar = _cv_owner_ids(r[10], email_map)
         if not tid or not dori or (holat and holat.lower() != "yangi"):
-            continue
-        if uid is not None and uid != SUPER_ADMIN_ID and uid not in egalar:
             continue
         q = _to_num(soni)
         if not q:
             continue
-        t = tasks.setdefault(tid, {"turi": turi.lower(), "sarlavha": sarl, "egalar": set(), "rows": []})
-        t["egalar"] |= egalar
+        t = tasks.setdefault(tid, {"turi": turi.lower(), "sarlavha": sarl, "rows": []})
         if sarl and not t["sarlavha"]:
             t["sarlavha"] = sarl
         t["rows"].append((i, fil, dori, q, ga, izoh))
     return tasks
 
 
-def cv_mark(row_nos: list, text: str) -> bool:
+def cv_mark(row_nos: list, text: str, ws_name: str = CV_WS) -> bool:
     try:
-        ws = _cv_ws()
+        ws = _cv_ws(ws_name)
         ws.batch_update([{"range": f"I{n}", "values": [[text]]} for n in row_nos])
         return True
     except Exception as e:
@@ -1662,36 +1676,22 @@ async def cv_list_tasks(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     from attendance import run_read
     wait = await update.message.reply_text("⏳ Tayyor topshiriqlar o'qilmoqda...")
     try:
-        uid = update.effective_user.id
-        tasks = await run_read(cv_load_tasks, uid)
+        ws_name = await run_read(cv_ws_name, update.effective_user.id)
+        tasks = await run_read(cv_load_tasks, ws_name)
     except Exception as e:
-        await wait.edit_text(f"❌ «{CV_WS}» varag'ini o'qib bo'lmadi: {e}")
+        await wait.edit_text(f"❌ Topshiriqlar varag'ini o'qib bo'lmadi: {e}")
         return APPEAL_DORIXONA_TYPE
     if not tasks:
-        await wait.edit_text("📭 Sizga tegishli yangi topshiriq yo'q.\n"
-                             "Claude'dan so'rang — u ro'yxatni «Claude_vazifa» varag'iga yozadi.\n"
-                             f"«Kim yaratdi» ustuniga sizning ID ({uid}) yoki «Adminlar» "
-                             "varag'idagi Email'ingiz yozilgan bo'lishi kerak.")
+        await wait.edit_text(f"📭 Hozircha yangi topshiriq yo'q.\n"
+                             f"Ro'yxatni «{ws_name}» varag'iga yozing.")
         return APPEAL_DORIXONA_TYPE
     ctx.user_data["cv_tasks"] = tasks
-    from salary_handlers import SUPER_ADMIN_ID
-    names = {}
-    if uid == SUPER_ADMIN_ID:
-        try:
-            from salary_handlers import get_admin_list_from_sheet
-            names = {tid_: nm for tid_, nm, _ in await run_read(get_admin_list_from_sheet)}
-        except Exception:
-            names = {}
+    ctx.user_data["cv_ws"] = ws_name
     kb, lines = [], ["📥 *Tayyor topshiriqlar:*\n"]
     for n, (tid, t) in enumerate(tasks.items()):
         icon = "🔄" if t["turi"].startswith("peremesh") else "📦"
         fil = len({r[1] for r in t["rows"]})
-        kim = ""
-        if uid == SUPER_ADMIN_ID:
-            egalar = [e for e in t.get("egalar", ()) if e != SUPER_ADMIN_ID]
-            if egalar:
-                kim = "\n    👤 " + ", ".join(str(names.get(e, e)) for e in egalar)
-        lines.append(f"{icon} *{tid}* — {t['sarlavha'] or t['turi']}\n    {len(t['rows'])} ta pozitsiya, {fil} ta filial{kim}")
+        lines.append(f"{icon} *{tid}* — {t['sarlavha'] or t['turi']}\n    {len(t['rows'])} ta pozitsiya, {fil} ta filial")
         kb.append([InlineKeyboardButton(f"{icon} {tid}", callback_data=f"cvt:{n}")])
     kb.append([InlineKeyboardButton("❌ Bekor", callback_data="cvt:x")])
     text = "\n".join(lines)
@@ -1746,10 +1746,11 @@ async def _cv_mark_done(ctx, chat_id, summary: str = ""):
     from attendance import run_write
     import datetime as _d
     tid, row_nos = task
-    ok = await run_write(cv_mark, row_nos, f"yuborildi {_d.datetime.now():%d.%m.%Y %H:%M}")
+    ws_name = ctx.user_data.get("cv_ws") or CV_WS
+    ok = await run_write(cv_mark, row_nos, f"yuborildi {_d.datetime.now():%d.%m.%Y %H:%M}", ws_name)
     if not ok:
         await ctx.bot.send_message(chat_id, f"⚠️ «{tid}» holatini varaqqa yozib bo'lmadi — qayta yuborilmasligi uchun "
-                                            f"{CV_WS} varag'ida Holat ustuniga qo'lda «yuborildi» yozing.")
+                                            f"«{ws_name}» varag'ida Holat ustuniga qo'lda «yuborildi» yozing.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1770,6 +1771,16 @@ def get_vozvrat_states() -> dict:
         VOZVRAT_CONFIRM: [
             CallbackQueryHandler(vozvrat_confirm_callback, pattern="^vz:"),
             MessageHandler(filters.TEXT & ~filters.COMMAND, vozvrat_confirm_text_handler),
+        ],
+        VZ_SRC_SEARCH: [
+            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_search_handler),
+        ],
+        VZ_SRC_PICK: [
+            CallbackQueryHandler(vz_src_pick_callback, pattern="^vz[sf]:"),
+            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_search_handler),
+        ],
+        VZ_SRC_DATE: [
+            MessageHandler(filters.TEXT & ~filters.COMMAND, vz_src_date_handler),
         ],
         CV_PICK: [
             CallbackQueryHandler(cv_pick_callback, pattern="^cvt:"),
