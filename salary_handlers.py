@@ -1109,7 +1109,7 @@ def get_firma_file_by_telegram_id(telegram_id) -> dict | None:
                 # Backward compat: eski format — bitta file_id
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName", "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 return {
                     "firma_nomi": str(row.get("Firma nomi", "")).strip(),
@@ -1192,7 +1192,7 @@ def get_all_firma_files_by_tid(telegram_id) -> list:
                 months = _parse_firma_files_json(raw)
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName",  "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 results.append({
                     "firma_nomi": str(row.get("Firma nomi",       "")).strip(),
@@ -1253,7 +1253,7 @@ def get_firma_file_by_phone(phone: str) -> dict | None:
                 months = _parse_firma_files_json(raw)
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName", "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 return {
                     "firma_nomi": str(row.get("Firma nomi", "")).strip(),
@@ -1287,7 +1287,7 @@ def get_all_firma_files_by_phone(phone: str) -> list:
                 months = _parse_firma_files_json(raw)
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName",  "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 results.append({
                     "firma_nomi": str(row.get("Firma nomi",       "")).strip(),
@@ -1385,7 +1385,7 @@ def get_firma_file_by_name(firma_nomi: str) -> dict | None:
                 months = _parse_firma_files_json(raw)
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName", "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 return {
                     "firma_nomi":  str(row.get("Firma nomi", "")).strip(),
@@ -1423,7 +1423,7 @@ def get_firma_file_by_username(username: str) -> dict | None:
                 months = _parse_firma_files_json(raw)
                 if not months and raw and not raw.startswith('{'):
                     fn = str(row.get("FileName", "")).strip()
-                    fm = str(row.get("FileMonth", "")).strip() or _prev_month_key()
+                    fm = str(row.get("FileMonth", "")).strip() or LEGACY_MONTH_KEY
                     months = {fm: {"file_id": raw, "file_name": fn}}
                 return {
                     "firma_nomi": str(row.get("Firma nomi", "")).strip(),
@@ -2535,6 +2535,17 @@ async def firm_get_month_pick_handler(update: Update, ctx: ContextTypes.DEFAULT_
     else:
         month_key = _m.group(1)
 
+    if month_key and month_key not in _months and month_key == ctx.user_data.get("firm_get_expected"):
+        # Kutilgan oy (masalan noyabr) hali joylanmagan
+        from telegram import ReplyKeyboardMarkup as _RKM
+        _btns = ctx.user_data.get("firm_get_btns") or [[back_txt]]
+        await update.message.reply_text(
+            _not_uploaded_text(month_key, language),
+            parse_mode="Markdown",
+            reply_markup=_RKM(_btns, resize_keyboard=True, one_time_keyboard=True),
+        )
+        return FIRM_GET_MONTH_PICK
+
     if not month_key or month_key not in _months:
         await update.message.reply_text(
             "❌ Oy topilmadi. Qayta tanlang."
@@ -2661,57 +2672,38 @@ async def _send_firm_direct_report(
     _today_day = _date.today().day
     _months    = firm_info.get("months", {})  # {"2026-10": {"file_id":..., "file_name":...}, ...}
 
+    _expected_month = _prev_month_key()
+    _for_admin = bool(ctx.user_data.get("firm_report_for_admin"))
     if len(available_months) <= 1:
         # Oy tanlash yo'q — faylni hoziroq yuborish
         if not _months:
-            _no_file_msg = (
-                "📭 Hisobot fayli hali yuklanmagan.\n\n"
-                "🗓 Hisobot har oyning *5-sanasidan 10-sanasigacha* yuklanadi.\n"
-                "Shu oraliqda qayta harakat qilib ko'ring."
-                if language == "uz" else
-                "📭 Файл отчёта ещё не загружен.\n\n"
-                "🗓 Отчёт загружается с *5 по 10 число* каждого месяца.\n"
-                "Попробуйте снова в этот период."
-            )
-            await update.message.reply_text(_no_file_msg, parse_mode="Markdown")
-        elif len(_months) == 1:
-            _only_month    = sorted(_months.keys(), reverse=True)[0]
+            await update.message.reply_text(_not_uploaded_text(_expected_month, language),
+                                            parse_mode="Markdown")
+        elif len(_months) == 1 and _expected_month in _months:
+            _only_month    = _expected_month
             _fdata         = _months[_only_month]
             _month_lbl     = _month_display(_only_month, language)
-            _expected_month = _prev_month_key()
-            if _only_month != _expected_month:
-                _exp_lbl = _month_display(_expected_month, language)
-                _warn = (
-                    f"📭 *{_exp_lbl}* hisoboti hali yuklanmagan.\n\n"
-                    f"🗓 Hisobot har oyning *5-sanasidan 10-sanasigacha* yuklanadi.\n"
-                    f"Shu oraliqda qayta harakat qilib ko'ring.\n\n"
-                    f"📁 Quyida bazadagi oxirgi hisobot — *{_month_lbl}*:"
-                    if language == "uz" else
-                    f"📭 Отчёт за *{_exp_lbl}* ещё не загружен.\n\n"
-                    f"🗓 Отчёт загружается с *5 по 10 число* каждого месяца.\n"
-                    f"Попробуйте снова в этот период.\n\n"
-                    f"📁 Ниже последний доступный отчёт — *{_month_lbl}*:"
-                )
-                await update.message.reply_text(_warn, parse_mode="Markdown")
             await ctx.bot.send_document(
                 chat_id=update.effective_chat.id,
                 document=_fdata["file_id"],
                 filename=_fdata.get("file_name") or "hisobot.xlsx",
                 caption=f"📊 {_month_lbl} hisoboti" if language == "uz" else f"📊 Отчёт за {_month_lbl}",
             )
-            # Notify chat ga xabar
-            try:
-                _user = update.effective_user
-                _uname = " ".join(filter(None, [_user.first_name, _user.last_name])).strip() or f"@{_user.username or _user.id}"
-                await ctx.bot.send_message(
-                    chat_id=APPEAL_NOTIFY_CHAT_ID,
-                    text=f"📥 Hisobot olindi\n\n🏢 Firma: {firma_nomi}\n👤 Kim oldi: {_uname}\n📅 Oy: {_month_lbl}",
-                )
-            except Exception as _ne:
-                logger.warning(f"[NOTIFY] Firma hisobot xabari xato: {_ne}")
+            # Notify chat ga xabar (admin o'zi ko'rganda yuborilmaydi)
+            if not _for_admin:
+                try:
+                    _user = update.effective_user
+                    _uname = " ".join(filter(None, [_user.first_name, _user.last_name])).strip() or f"@{_user.username or _user.id}"
+                    await ctx.bot.send_message(
+                        chat_id=APPEAL_NOTIFY_CHAT_ID,
+                        text=f"📥 Hisobot olindi\n\n🏢 Firma: {firma_nomi}\n👤 Kim oldi: {_uname}\n📅 Oy: {_month_lbl}",
+                    )
+                except Exception as _ne:
+                    logger.warning(f"[NOTIFY] Firma hisobot xabari xato: {_ne}")
         else:
-            # Bir nechta oy bor — tanlash so'rash (FIRM_GET_MONTH_PICK)
-            _sorted_months = sorted(_months.keys(), reverse=True)
+            # Oy tanlash (FIRM_GET_MONTH_PICK). Kutilgan oy (masalan noyabr) hali
+            # joylanmagan bo'lsa ham ro'yxatda turadi — bosilsa "5-sanadan keyin" deydi.
+            _sorted_months = sorted(set(_months.keys()) | {_expected_month}, reverse=True)
             _btns = [
                 [_month_display(m, language) + f" ({m})"]
                 for m in _sorted_months
@@ -2721,6 +2713,8 @@ async def _send_firm_direct_report(
             ctx.user_data["firm_get_months"]    = _months
             ctx.user_data["firm_get_firm_info"] = firm_info
             ctx.user_data["firm_get_from_menu"] = from_menu
+            ctx.user_data["firm_get_expected"]  = _expected_month
+            ctx.user_data["firm_get_btns"]      = _btns
             await update.message.reply_text(
                 "📅 *Qaysi oy hisobotini olmoqchisiz?*"
                 if language == "uz" else
@@ -2795,8 +2789,8 @@ async def _send_firm_direct_report(
             return MENU
         return REPORTS_MENU
 
-    elif len(available_months) == 1:
-        # Faqat bitta oy — to'g'ridan-to'g'ri ko'rsat
+    elif len(available_months) == 1 and available_months[0] == _expected_month:
+        # Faqat bitta oy (va u kutilgan oy) — to'g'ridan-to'g'ri ko'rsat
         mk     = available_months[0]
         mdata  = await run_read(_get_firm_monthly_data, firma_nomi, inn_val, mk)
         mdisp  = _month_display(mk, language)
@@ -2852,7 +2846,7 @@ async def _send_firm_direct_report(
             f"📩 *Фирма запросила отчёт*\n🏢 {firma_nomi}\n📅 {mdisp}\n"
             f"💰 Продажи: *{_sotuv_str}*\n📦 Остаток: *{_ostatok_str}*"
         )
-        if PAYMENT_GROUP_ID:
+        if PAYMENT_GROUP_ID and not _for_admin:
             try:
                 await ctx.bot.send_message(chat_id=PAYMENT_GROUP_ID, text=_notif_text, parse_mode="Markdown")
             except Exception as _ne:
@@ -2878,9 +2872,11 @@ async def _send_firm_direct_report(
         )
         await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
-        # Klaviatura: har bir oy alohida tugma
+        # Klaviatura: har bir oy alohida tugma. Kutilgan oy (masalan noyabr) hali
+        # joylanmagan bo'lsa ham ro'yxatda turadi — bosilsa "5-sanadan keyin" deydi.
         month_buttons = [
-            [_month_display(mk, language)] for mk in available_months
+            [_month_display(mk, language)]
+            for mk in sorted(set(available_months) | {_expected_month}, reverse=True)
         ]
         month_buttons.append([back_txt])
         kb = ReplyKeyboardMarkup(month_buttons, resize_keyboard=True)
@@ -2894,6 +2890,7 @@ async def _send_firm_direct_report(
         ctx.user_data["report_firma_nomi"]    = firma_nomi
         ctx.user_data["report_inn"]           = inn_val
         ctx.user_data["report_available_months"] = available_months
+        ctx.user_data["report_expected"]      = _expected_month
         if from_menu:
             ctx.user_data["firm_report_from_menu"] = True
         return FIRM_MONTH_SELECT
@@ -3569,6 +3566,11 @@ MONTHLY_SHEET_COLUMNS = [
 ]
 
 
+# Oyi yozilmagan eski formatdagi fayllar (Firmalar varag'ida faqat file_id) — "Eski hisobot".
+# Ilgari bunday fayl har doim "o'tgan oy" deb ko'rsatilardi va eski fayl yangi oy hisoboti bo'lib chiqardi.
+LEGACY_MONTH_KEY = "2000-01"
+
+
 def _month_key() -> str:
     """Hozirgi oy uchun 'YYYY-MM' kalitini qaytaradi."""
     import datetime as _dt
@@ -3618,12 +3620,26 @@ def _parse_firma_files_json(raw: str) -> dict:
 
 def _month_display(month_key: str, language: str = "uz") -> str:
     """'2026-08' → 'Avgust 2026' yoki 'Август 2026'."""
+    if month_key == LEGACY_MONTH_KEY:
+        return "Старый отчёт" if language == "ru" else "Eski hisobot"
     try:
         year, month = int(month_key[:4]), int(month_key[5:7])
         names = _MONTHS_RU if language == "ru" else _MONTHS_UZ
         return f"{names.get(month, month_key)} {year}"
     except Exception:
         return month_key
+
+
+def _not_uploaded_text(month_key: str, language: str = "uz") -> str:
+    """Kutilgan oy hisoboti hali joylanmagan bo'lsa — firma va adminga bir xil matn."""
+    lbl = _month_display(month_key, language)
+    if language == "ru":
+        return (f"📭 Отчёт за *{lbl}* ещё не загружен.\n\n"
+                f"🗓 Отчёт загружается *после 5-го числа* каждого месяца.\n"
+                f"Попробуйте снова после этой даты.")
+    return (f"📭 *{lbl}* hisoboti hali joylanmagan.\n\n"
+            f"🗓 Hisobot har oyning *5-sanasidan keyin* joylanadi.\n"
+            f"Shu kundan keyin qayta harakat qilib ko'ring.")
 
 
 def _month_key_from_display(display: str, language: str = "uz") -> str | None:
@@ -5680,35 +5696,11 @@ async def admin_firm_report_search_handler(update: Update, ctx: ContextTypes.DEF
         return ADMIN_FIRM_REPORT_SEARCH
 
     if len(all_rows) == 1:
-        lines = _format_admin_firm_report_lines(all_rows[0], language)
-        await msg.edit_text("\n".join(lines), parse_mode="Markdown")
-        # Firmalar varag'idan faylni topib admin ga yuborish
-        firma_nomi_for_file = all_rows[0].get("firma_nomi", "") or txt
-        firm_file = await run_read(get_firma_file_by_name, firma_nomi_for_file)
-        if firm_file and firm_file.get("file_id"):
-            try:
-                await ctx.bot.send_document(
-                    chat_id=update.effective_chat.id,
-                    document=firm_file["file_id"],
-                    filename=firm_file.get("file_name") or "hisobot.xlsx",
-                )
-            except Exception as e:
-                logger.error(f"[ADMIN_REPORT] fayl yuborish xato: {e}")
-                await update.message.reply_text(
-                    "❌ Faylni yuborishda xatolik yuz berdi." if language == "uz"
-                    else "❌ Ошибка при отправке файла."
-                )
-        else:
-            await update.message.reply_text(
-                "📭 Bu firma uchun hisobot fayli hali yuklanmagan." if language == "uz"
-                else "📭 Файл отчёта для этой фирмы ещё не загружен."
-            )
-        from bot import firm_reports_keyboard, FIRM_REPORTS_MENU
-        await update.message.reply_text(
-            "📊 Bo'limni tanlang:" if language == "uz" else "📊 Выберите раздел:",
-            reply_markup=firm_reports_keyboard(language, is_admin),
-        )
-        return FIRM_REPORTS_MENU
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+        return await _admin_firm_report_as_firm(update, ctx, all_rows[0], txt)
 
     # Birdan ko'p shartnoma — tanlash so'rash
     await msg.delete()
@@ -5764,38 +5756,40 @@ async def admin_firm_report_contract_handler(update: Update, ctx: ContextTypes.D
         )
         return ADMIN_FIRM_REPORT_CONTRACT
 
-    lines = _format_admin_firm_report_lines(selected, language)
-    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
-
-    # Firmalar varag'idan faylni topib admin ga yuborish
-    firma_nomi_for_file = selected.get("firma_nomi", "")
-    firm_file = await run_read(get_firma_file_by_name, firma_nomi_for_file)
-    if firm_file and firm_file.get("file_id"):
-        try:
-            await ctx.bot.send_document(
-                chat_id=update.effective_chat.id,
-                document=firm_file["file_id"],
-                filename=firm_file.get("file_name") or "hisobot.xlsx",
-            )
-        except Exception as e:
-            logger.error(f"[ADMIN_REPORT] fayl yuborish xato: {e}")
-            await update.message.reply_text(
-                "❌ Faylni yuborishda xatolik yuz berdi." if language == "uz"
-                else "❌ Ошибка при отправке файла."
-            )
-    else:
-        await update.message.reply_text(
-            "📭 Bu firma uchun hisobot fayli hali yuklanmagan." if language == "uz"
-            else "📭 Файл отчёта для этой фирмы ещё не загружен."
-        )
-
     ctx.user_data.pop("admin_report_rows", None)
-    from bot import firm_reports_keyboard, FIRM_REPORTS_MENU
-    await update.message.reply_text(
-        "📊 Bo'limni tanlang:" if language == "uz" else "📊 Выберите раздел:",
-        reply_markup=firm_reports_keyboard(language, is_admin),
-    )
-    return FIRM_REPORTS_MENU
+    return await _admin_firm_report_as_firm(update, ctx, selected, selected.get("firma_nomi", ""))
+
+
+async def _admin_firm_report_as_firm(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
+                                     row: dict, fallback_name: str = "") -> int:
+    """Admin firma hisobotini so'raganda — firma o'zi ko'radigan hisobotning AYNAN o'zini ko'rsatadi
+    (oylar ro'yxati, "hali joylanmagan" xabari, fayl, summa/INN/shartnoma bloki)."""
+    language = ctx.user_data.get("lang", "uz")
+    is_admin = update.effective_user.id in ADMIN_IDS
+    firma_nomi = row.get("firma_nomi", "") or fallback_name
+    info = await run_read(get_firma_file_by_name, firma_nomi) or {}
+    info = dict(info)
+    info["firma_nomi"] = info.get("firma_nomi") or firma_nomi
+    info.setdefault("months", {})
+
+    ctx.user_data["firm_report_for_admin"] = True   # guruhga "firma hisobot oldi" xabari ketmasin
+    try:
+        state = await _send_firm_direct_report(update, ctx, info,
+                                               summa_info_override=_entry_to_summa_info(row))
+    except Exception as e:
+        logger.error(f"[ADMIN_REPORT] firma ko'rinishidagi hisobot xato: {e}")
+        await update.message.reply_text("❌ Hisobotni ko'rsatishda xatolik yuz berdi." if language == "uz"
+                                        else "❌ Ошибка при показе отчёта.")
+        state = REPORTS_MENU
+
+    if state == REPORTS_MENU:   # hisobot tugadi — admin "Firmalar hisoboti" menyusiga qaytadi
+        from bot import firm_reports_keyboard, FIRM_REPORTS_MENU
+        await update.message.reply_text(
+            "📊 Bo'limni tanlang:" if language == "uz" else "📊 Выберите раздел:",
+            reply_markup=firm_reports_keyboard(language, is_admin),
+        )
+        return FIRM_REPORTS_MENU
+    return state   # oy tanlash holati (firma bilan bir xil)
 
 
 async def admin_firm_lookup_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -6159,6 +6153,11 @@ async def firm_month_select_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
                 month_key = mk
                 break
 
+    if month_key and month_key not in available_months and month_key == ctx.user_data.get("report_expected"):
+        # Kutilgan oy (masalan noyabr) hali joylanmagan
+        await update.message.reply_text(_not_uploaded_text(month_key, language), parse_mode="Markdown")
+        return FIRM_MONTH_SELECT
+
     if not month_key or month_key not in available_months:
         await update.message.reply_text(
             "❌ Noma'lum oy. Iltimos, ro'yxatdan tanlang." if language == "uz"
@@ -6279,7 +6278,7 @@ async def firm_month_select_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
             f"📩 *Фирма запросила отчёт*\n🏢 {firma_nomi}\n📅 {mdisp}\n"
             f"💰 Продажи: *{_sotuv_str}*\n📦 Остаток: *{_ostatok_str}*"
         )
-        if PAYMENT_GROUP_ID:
+        if PAYMENT_GROUP_ID and not ctx.user_data.get("firm_report_for_admin"):
             try:
                 await ctx.bot.send_message(chat_id=PAYMENT_GROUP_ID, text=_notif_text2, parse_mode="Markdown")
             except Exception as _ne:
