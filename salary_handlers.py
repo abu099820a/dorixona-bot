@@ -1137,7 +1137,8 @@ def get_firma_map() -> dict:
 
 
 def save_firma_file(firma_nomi: str, file_id: str, file_name: str,
-                    month: str | None = None) -> bool:
+                    month: str | None = None, oplata_text: str = "",
+                    caption: str = "") -> bool:
     """
     Firmalar varag'i col-4 ga JSON formatida fayl ma'lumotlarini saqlaydi.
     Oxirgi 3 oy saqlanadi. Format:
@@ -1157,6 +1158,10 @@ def save_firma_file(firma_nomi: str, file_id: str, file_name: str,
                 raw = row[3] if len(row) > 3 else ""
                 files_dict = _parse_firma_files_json(raw)
                 files_dict[month] = {"file_id": file_id, "file_name": file_name}
+                if oplata_text:
+                    files_dict[month]["oplata"] = oplata_text   # "ОПЛАТА ҲИСОБОТИ" matni
+                if caption:
+                    files_dict[month]["caption"] = caption      # fayl izohi (Оплата: ... сум)
                 # Oxirgi 3 oyni saqla
                 sorted_months = sorted(files_dict.keys(), reverse=True)[:3]
                 files_dict = {m: files_dict[m] for m in sorted_months}
@@ -2640,11 +2645,12 @@ async def firm_get_month_pick_handler(update: Update, ctx: ContextTypes.DEFAULT_
     _cap = (f"📊 {firma_nomi} — {month_lbl} hisoboti" if language == "uz"
             else f"📊 {firma_nomi} — Отчёт за {month_lbl}")
     try:
+        await _send_saved_oplata(ctx, update.effective_chat.id, fdata)
         await ctx.bot.send_document(
             chat_id=update.effective_chat.id,
             document=fdata["file_id"],
             filename=fdata.get("file_name") or "hisobot.xlsx",
-            caption=_cap,
+            caption=fdata.get("caption") or _cap,
         )
         _sent = True
     except Exception as e:
@@ -2771,11 +2777,12 @@ async def _send_firm_direct_report(
             _only_month    = _expected_month
             _fdata         = _months[_only_month]
             _month_lbl     = _month_display(_only_month, language)
+            await _send_saved_oplata(ctx, update.effective_chat.id, _fdata)
             await ctx.bot.send_document(
                 chat_id=update.effective_chat.id,
                 document=_fdata["file_id"],
                 filename=_fdata.get("file_name") or "hisobot.xlsx",
-                caption=f"📊 {_month_lbl} hisoboti" if language == "uz" else f"📊 Отчёт за {_month_lbl}",
+                caption=_fdata.get("caption") or (f"📊 {_month_lbl} hisoboti" if language == "uz" else f"📊 Отчёт за {_month_lbl}"),
             )
             # Notify chat ga xabar (admin o'zi ko'rganda yuborilmaydi)
             if not _for_admin:
@@ -2811,6 +2818,18 @@ async def _send_firm_direct_report(
                 reply_markup=_RKM(_btns, resize_keyboard=True, one_time_keyboard=True),
             )
             return FIRM_GET_MONTH_PICK
+        # Firmaga faqat 2 narsa: "📋 ОПЛАТА ҲИСОБОТИ" + Excel fayl.
+        # Firma/Summa/INN/Shartnoma va sotuv bloklari endi yuborilmaydi.
+        if from_menu:
+            from bot import main_keyboard, T, MENU
+            is_admin = update.effective_user.id in ADMIN_IDS
+            await update.message.reply_text(
+                T[language]["menu"],
+                parse_mode="Markdown",
+                reply_markup=main_keyboard(language, is_admin),
+            )
+            return MENU
+        return REPORTS_MENU
     # else: available_months > 1 → fayl firm_month_select_handler da yuboriladi
 
     # ── 4. Shartnoma / INN / To'lov bloki ────────────────────────────────────
@@ -3704,6 +3723,20 @@ def _parse_firma_files_json(raw: str) -> dict:
         return _j.loads(raw)
     except Exception:
         return {}
+
+
+async def _send_saved_oplata(ctx, chat_id, fdata: dict):
+    """Hisobot yuklanganda saqlangan "📋 ОПЛАТА ҲИСОБОТИ" matnini firmaga yuboradi."""
+    txt = (fdata or {}).get("oplata")
+    if not txt:
+        return
+    try:
+        await ctx.bot.send_message(chat_id=chat_id, text=txt, parse_mode="Markdown")
+    except Exception:
+        try:
+            await ctx.bot.send_message(chat_id=chat_id, text=txt.replace("*", "").replace("_", ""))
+        except Exception as e:
+            logger.warning(f"[FIRMS] Oplata matnini yuborishda xato: {e}")
 
 
 def _month_display(month_key: str, language: str = "uz") -> str:
@@ -6781,8 +6814,7 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"{sup_lines}\n"
         f"📦 Жами остаток: *{_fmt_oplata(total_ostatok)}* сум\n"
         f"📈 Жами продажа: *{_fmt_oplata(total_sotuv_chosen)}* сум\n"
-        f"💰 *ОПЛАТА: {_fmt_oplata(_round_500k(oplatа_summa))} сум*\n"
-        f"_(аниқ ҳисоб: {_fmt_oplata(oplatа_summa)} сум)_"
+        f"💰 *ОПЛАТА: {_fmt_oplata(_round_500k(oplatа_summa))} сум*"
     )
 
     # ── Қисқа хабар — лейбл оддий, қиймат bold (қалин) ──────────────────
@@ -6853,6 +6885,8 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     _sent_filtered_msg.document.file_id,
                     file_name or "hisobot.xlsx",
                     _op_month,
+                    report_text,
+                    f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(_round_500k(oplatа_summa))} сум",
                 )
             except Exception as _sf_e:
                 logger.warning(f"[OPLATA] save_firma_file xato: {_sf_e}")
