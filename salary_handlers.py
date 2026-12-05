@@ -2636,21 +2636,32 @@ async def firm_get_month_pick_handler(update: Update, ctx: ContextTypes.DEFAULT_
     month_lbl  = _month_display(month_key, language)
     firma_nomi = firm_info.get("firma_nomi", "")
 
+    _sent = False
+    _cap = (f"📊 {firma_nomi} — {month_lbl} hisoboti" if language == "uz"
+            else f"📊 {firma_nomi} — Отчёт за {month_lbl}")
     try:
         await ctx.bot.send_document(
             chat_id=update.effective_chat.id,
             document=fdata["file_id"],
             filename=fdata.get("file_name") or "hisobot.xlsx",
-            caption=(
-                f"📊 *{firma_nomi}* — {month_lbl} hisoboti"
-                if language == "uz" else
-                f"📊 *{firma_nomi}* — Отчёт за {month_lbl}"
-            ),
-            parse_mode="Markdown",
+            caption=_cap,
         )
+        _sent = True
     except Exception as e:
         logger.error(f"[FIRMS] Oy fayl yuborish xato: {e}")
         await update.message.reply_text("❌ Faylni yuborishda xatolik yuz berdi.")
+
+    # VAKSINA MED AXBOROT Chat ga "Hisobot olindi" (admin o'zi ko'rganda yuborilmaydi)
+    if _sent and not ctx.user_data.get("firm_report_for_admin"):
+        try:
+            _user = update.effective_user
+            _uname = " ".join(filter(None, [_user.first_name, _user.last_name])).strip() or f"@{_user.username or _user.id}"
+            await ctx.bot.send_message(
+                chat_id=APPEAL_NOTIFY_CHAT_ID,
+                text=f"📥 Hisobot olindi\n\n🏢 Firma: {firma_nomi}\n👤 Kim oldi: {_uname}\n📅 Oy: {month_lbl}",
+            )
+        except Exception as _ne:
+            logger.warning(f"[NOTIFY] Firma hisobot xabari xato: {_ne}")
 
     # Asosiy menyuga qaytish
     from bot import firm_reports_keyboard
@@ -6767,10 +6778,10 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     _inn = inn.replace("*", "").replace("_", "").replace("`", "")
     _dog = (shartnoma or "—").replace("*", "").replace("_", "").replace("`", "")
     short_text = (
-        f"Фирма: `{_fn}`\n"
-        f"Сумма: `{_opl_int}`\n"
-        f"ИНН: `{_inn}`\n"
-        f"Договор: `{_dog}`"
+        f"Фирма: {_fn}\n"
+        f"Сумма: {_opl_int}\n"
+        f"ИНН: {_inn}\n"
+        f"Договор: {_dog}"
     )
 
     wait = await update.message.reply_text("⏳ Юборилмоқда...")
@@ -6836,7 +6847,6 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await ctx.bot.send_message(
             chat_id=_result_chat,
             text=short_text,
-            parse_mode="Markdown",
         )
         sent_to_group = True
 
