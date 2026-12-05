@@ -2676,9 +2676,9 @@ async def firm_get_month_pick_handler(update: Update, ctx: ContextTypes.DEFAULT_
 # ─── Firma o'zi hisobotini olishi (self-service) ───────────────────────────────
 
 def _round_summa_to_million(summa_str: str) -> tuple:
-    """Summani 1 mln ga yaxlitlaydi: ≥500 000 → yuqoriga, <500 000 → pastga.
+    """Summani eng yaqin 500 000 ga yaxlitlaydi (13 249 000 → 13 000 000, 13 251 000 → 13 500 000).
     Qaytaradi: (yaxlitlangan_str, asl_str)
-    Misol: "39 891 299" → ("40 000 000", "39 891 299")
+    Misol: "39 891 299" → ("40 000 000", "39 891 299"); "39 700 000" → ("39 500 000", ...)
     Vergul/nuqtali kasr qismini (,45 yoki .45) oldin olib tashlanadi.
     """
     import re as _re
@@ -2692,11 +2692,10 @@ def _round_summa_to_million(summa_str: str) -> tuple:
     amount = int(digits)
     # Asl son bo'shliq bilan formatlash
     asl = f"{amount:,}".replace(",", " ")
-    remainder = amount % 1_000_000
-    if remainder >= 500_000:
-        rounded = (amount // 1_000_000 + 1) * 1_000_000
-    else:
-        rounded = (amount // 1_000_000) * 1_000_000
+    q, remainder = divmod(amount, 500_000)
+    if remainder >= 250_000:
+        q += 1
+    rounded = q * 500_000
     return f"{rounded:,}".replace(",", " "), asl
 
 
@@ -6395,6 +6394,19 @@ async def firm_month_select_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
 
 # ─── Оплата ёзиш модули (Admin: Excel → поставчик танлаш → оплата) ──────────
 
+def _round_500k(n: float) -> int:
+    """Eng yaqin 500 000 ga yaxlitlash:
+    13 249 000 → 13 000 000;  13 251 000 → 13 500 000;
+    13 749 000 → 13 500 000;  13 751 000 → 14 000 000."""
+    n = int(round(n))
+    sign = -1 if n < 0 else 1
+    a = abs(n)
+    q, r = divmod(a, 500_000)
+    if r >= 250_000:
+        q += 1
+    return sign * q * 500_000
+
+
 def _fmt_oplata(n: float) -> str:
     """Оплата учун рақам форматлаш: 10 234 567"""
     return f"{int(round(n)):,}".replace(",", " ")
@@ -6769,11 +6781,12 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"{sup_lines}\n"
         f"📦 Жами остаток: *{_fmt_oplata(total_ostatok)}* сум\n"
         f"📈 Жами продажа: *{_fmt_oplata(total_sotuv_chosen)}* сум\n"
-        f"💰 *ОПЛАТА: {_fmt_oplata(oplatа_summa)} сум*"
+        f"💰 *ОПЛАТА: {_fmt_oplata(_round_500k(oplatа_summa))} сум*\n"
+        f"_(аниқ ҳисоб: {_fmt_oplata(oplatа_summa)} сум)_"
     )
 
     # ── Қисқа хабар — лейбл оддий, қиймат bold (қалин) ──────────────────
-    _opl_int = int(oplatа_summa)
+    _opl_int = _fmt_oplata(_round_500k(oplatа_summa))
     _fn  = firma_nomi.replace("*", "").replace("_", "").replace("`", "")
     _inn = inn.replace("*", "").replace("_", "").replace("`", "")
     _dog = (shartnoma or "—").replace("*", "").replace("_", "").replace("`", "")
@@ -6811,7 +6824,7 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 chat_id=PAYMENT_GROUP_ID,
                 document=filtered_doc,
                 filename=file_name or "hisobot.xlsx",
-                caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(oplatа_summa)} сум",
+                caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(_round_500k(oplatа_summa))} сум",
             )
 
         # ── Файл ва қисқа хабар юбориш ────────────────────────────────────
@@ -6826,7 +6839,7 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 chat_id=update.effective_chat.id,
                 document=filtered_doc,
                 filename=file_name or "hisobot.xlsx",
-                caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(oplatа_summa)} сум",
+                caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(_round_500k(oplatа_summa))} сум",
             )
 
         # ── Фильтрланган файл file_id ни "Firmalar" листига сақлаш ──────
@@ -6866,7 +6879,7 @@ async def oplata_karz_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     chat_id=int(firm_telegram_id),
                     document=firm_doc,
                     filename=file_name or "hisobot.xlsx",
-                    caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(oplatа_summa)} сум",
+                    caption=f"📊 {firma_nomi} — {shartnoma or ''} | Оплата: {_fmt_oplata(_round_500k(oplatа_summa))} сум",
                 )
             except Exception as _fe:
                 logger.warning(f"[OPLATA] Фирмага юборишда хато: {_fe}")
