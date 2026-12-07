@@ -125,6 +125,20 @@ def _load_pharmacies() -> dict:
     return {"ph": ph, "alias": _load_alias_map()}
 
 
+def _same_name(a: str, b: str) -> bool:
+    """Ikki filial nomi bir xilmi (kichik farqlarga chidamli)."""
+    na, nb = _nm(a), _nm(b)
+    if not na or not nb:
+        return False
+    if na == nb or _tok(a) == _tok(b) or na in nb or nb in na:
+        return True
+    da, db = _digits(a), _digits(b)
+    if da and db and not (da <= db or db <= da):
+        return False
+    return max(difflib.SequenceMatcher(None, na, nb).ratio(),
+               difflib.SequenceMatcher(None, _tok(a), _tok(b)).ratio()) >= 0.80
+
+
 def match_filial(raw: str, base: dict):
     """
     1C dagi nomni bazadagi filialga moslaydi.
@@ -138,10 +152,22 @@ def match_filial(raw: str, base: dict):
     n = _nm(raw)
     if not n:
         return None, "bo'sh"
-    # Filial raqami bilan yozilgan bo'lsa: "48" yoki "48 - ШАХРИСТАНСКИЙ"
-    mnum = re.match(r"^\s*(\d+)\s*(-|$)", str(raw))
-    if mnum and mnum.group(1) in ph:
-        return mnum.group(1), "aniq"
+    # Filial raqami bilan yozilgan bo'lsa: "48" yoki "48 - ШАХРИСТАНСКИЙ".
+    # DIQQAT: Dori.pro dagi bo'lim raqami (ID) bot/1C raqamiga TENG EMAS
+    # (masalan Dori.pro: "5 - ТТЗ-2", botda ТТЗ-2 = 4). Shuning uchun raqam
+    # yonida nom ham bo'lsa — nom shu raqamdagi filialga mos kelsagina raqamga
+    # ishonamiz, aks holda faqat NOM bo'yicha qidiramiz.
+    mnum = re.match(r"^\s*(\d+)\s*(?:-|$)\s*(.*)$", str(raw))
+    if mnum:
+        num, name_part = mnum.group(1), mnum.group(2).strip()
+        if not name_part:
+            return (num, "aniq") if num in ph else (None, "topilmadi")
+        if num in ph and _same_name(name_part, ph[num]["nomi"]):
+            return num, "aniq"
+        fno, why = match_filial(name_part, base)
+        if fno:
+            return fno, (why if num not in ph else f"nom bo'yicha ({why}); {num}-raqam boshqa filial")
+        return None, why
     if n in alias and alias[n] in ph:
         return alias[n], "alias"
 
@@ -410,7 +436,7 @@ def build_vozvrat_plan(rows: list, base: dict) -> dict:
             u = unmatched.setdefault(raw, (why, OrderedDict()))
             u[1][dori] = u[1].get(dori, 0) + r["soni"]
     for raw, (fno, why) in cache.items():
-        if fno and why.startswith("o'xshash"):
+        if fno and why.startswith(("o'xshash", "nom bo'yicha")):
             fuzzy.append((raw, fno, why))
     return {"items": items, "raw_names": raw_names, "fuzzy": fuzzy, "unmatched": unmatched}
 
@@ -444,7 +470,7 @@ def build_peremesh_plan(rows: list, base: dict) -> dict:
         else:
             unmatched.setdefault(r["ga"], why_ga)
     for raw, (fno, why) in cache.items():
-        if fno and why.startswith("o'xshash"):
+        if fno and why.startswith(("o'xshash", "nom bo'yicha")):
             fuzzy.append((raw, fno, why))
     return {"out": out, "inc": inc, "fuzzy": fuzzy, "unmatched": unmatched, "rows": rows}
 
