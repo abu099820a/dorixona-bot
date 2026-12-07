@@ -2768,7 +2768,10 @@ async def _send_firm_direct_report(
 
     _expected_month = _prev_month_key()
     _for_admin = bool(ctx.user_data.get("firm_report_for_admin"))
-    if len(available_months) <= 1:
+    # Firmaga har doim faqat "📋 ОПЛАТА ҲИСОБОТИ" + Excel fayl yuboriladi
+    # (Firmalar varag'idagi saqlangan fayllar bo'yicha). Oylik varaqlardagi
+    # "Sotish hisoboti / Ta'minotchilar" ko'rinishi firmaga endi yuborilmaydi.
+    if True:
         # Oy tanlash yo'q — faylni hoziroq yuborish
         if not _months:
             await update.message.reply_text(_not_uploaded_text(_expected_month, language),
