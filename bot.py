@@ -28,6 +28,7 @@ import math, io, re
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 import pandas as pd
 from registration_handlers import reg_enter as register_enter, get_reg_states
+from dori_qidiruv import get_dori_states
 from salary_handlers import (
     cmd_send_salaries, get_sal_states, SAL_WAIT_ZIP,
     reports_menu_enter, reports_menu_handler, REPORTS_MENU,
@@ -507,13 +508,20 @@ def firm_reports_keyboard(language, is_admin=False, uid=None):
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
 
-def search_keyboard(language, is_admin=False):
+def search_keyboard(language, is_admin=False, uid=None):
     rows = [
         [T[language]["by_number"], T[language]["by_name"]],
         [T[language]["by_region"], T[language]["nearest"]],
         [T[language]["office_loc"], T[language]["excel_btn"]],
         [T[language]["map_btn"]],
     ]
+    # "💊 Dori qidirish" — faqat zav.apteka, koordinator, mudir va adminlarga (TelegramID bo'yicha)
+    try:
+        from dori_qidiruv import can_see
+        if can_see(uid):
+            rows.append(["💊 Dori qidirish" if language == "uz" else "💊 Поиск лекарства"])
+    except Exception:
+        pass
     if is_admin:
         rows.append(["➕ Dorixona qo'shish", "✏️ Dorixona tahrirlash"])
         rows.append(["📢 Kanalga yuborish"])
@@ -631,7 +639,7 @@ async def menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     elif txt == T[language]["search_btn"]:
         await update.message.reply_text(T[language]["search_menu"],
-                                         reply_markup=search_keyboard(language, is_admin), parse_mode="Markdown")
+                                         reply_markup=search_keyboard(language, is_admin, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
 
     elif is_admin and txt == T[language]["appeal_btn"]:
@@ -842,6 +850,10 @@ async def search_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(T[language]["menu"], reply_markup=main_keyboard(language, is_admin), parse_mode="Markdown")
         return MENU
 
+    elif txt in ("💊 Dori qidirish", "💊 Поиск лекарства"):
+        from dori_qidiruv import dori_search_enter
+        return (await dori_search_enter(update, ctx)) or SEARCH_MENU
+
     elif is_admin and txt == "➕ Dorixona qo'shish":
         return await dorixona_add_start(update, ctx)
 
@@ -981,7 +993,7 @@ async def search_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     txt = update.message.text.strip()
     if txt == T[language]["back"]:
         await update.message.reply_text(T[language]["search_menu"],
-                                         reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+                                         reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
 
     df = load_df()
@@ -1056,7 +1068,7 @@ async def location_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     language = get_lang(ctx)
     if update.message.text == T[language]["back"]:
         await update.message.reply_text(T[language]["search_menu"],
-                                         reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+                                         reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
     if not update.message.location: return LOCATION_WAIT
 
@@ -1069,7 +1081,7 @@ async def location_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if valid.empty:
         await update.message.reply_text("❌ Koordinatalar hali kiritilmagan!")
-        await update.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+        await update.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
 
     valid["_dist"] = valid.apply(lambda r: haversine(ulat,ulon,r["_lat"],r["_lon"]), axis=1)
@@ -1083,7 +1095,7 @@ async def location_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         loc_msg = await update.message.reply_location(latitude=row["_lat"], longitude=row["_lon"])
         await safe_markdown_reply(loc_msg, text, reply_markup=kb)
 
-    await update.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+    await update.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
     return SEARCH_MENU
 
 async def select_region(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -1125,13 +1137,13 @@ async def select_district(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if results.empty:
         await q.message.reply_text(T[language]["not_found"])
-        await q.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+        await q.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
 
     if len(results) <= 3:
         for _, row in results.iterrows():
             await send_card(q.message, row.to_dict(), language)
-        await q.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS), parse_mode="Markdown")
+        await q.message.reply_text(T[language]["search_menu"], reply_markup=search_keyboard(language, update.effective_user.id in ADMIN_IDS, uid=update.effective_user.id), parse_mode="Markdown")
         return SEARCH_MENU
 
     ctx.user_data["results"] = results.to_dict("records")
@@ -1288,6 +1300,7 @@ def main():
             REPORTS_MENU: [MessageHandler(filters.TEXT & ~filters.COMMAND, reports_menu_handler)],
             SEARCH_MENU: [MessageHandler(filters.TEXT & ~filters.COMMAND, search_menu_handler)],
             SEARCH_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, search_handler)],
+            **get_dori_states(),
             SELECT_RESULT: [CallbackQueryHandler(select_result, pattern="^sel_")],
             SELECT_REGION: [CallbackQueryHandler(select_region, pattern="^vil_")],
             SELECT_DISTRICT: [
