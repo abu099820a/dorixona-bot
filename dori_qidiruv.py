@@ -21,8 +21,8 @@ import html
 import logging
 
 import requests
-from telegram import Update, ReplyKeyboardMarkup
-from telegram.ext import ContextTypes, MessageHandler, filters
+from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import ContextTypes, MessageHandler, CallbackQueryHandler, filters
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ API_URL = os.getenv("DORI_API_URL", "https://ext.dori.pro/v1").rstrip("/")
 CACHE_TTL = 6 * 3600
 ACCESS_TTL = 10 * 60
 MAX_RESULTS = 15
+MAX_BUTTONS = 20
 
 PREVALENCE = {0: "не задано", 1: "базовый", 2: "белый", 4: "эксклюзивный", 6: "серый", 8: "чёрный"}
 PREV_ICON = {1: "🔵", 2: "⚪️", 4: "⭐️", 6: "🔘", 8: "⚫️"}
@@ -120,6 +121,34 @@ def search_goods(query: str) -> list:
         hits = [g for g in goods if all(t in g["n"] for t in short)]
     hits.sort(key=lambda g: (not g["n"].startswith(toks[0]), len(g["n"]), g["n"]))
     return hits
+
+
+def similar_goods(query: str, limit: int = 12) -> list:
+    """Hech narsa topilmasa — yozilishi o'xshash dorilar (masalan: «амлеса» → АМЛЕССА)."""
+    import difflib
+    toks = _norm(query).split()
+    if not toks:
+        return []
+    goods = load_goods()
+    bases = {}
+    for g in goods:
+        for w in g["n"].split()[:2]:
+            if len(w) >= 3 and not w.isdigit():
+                bases.setdefault(w, []).append(g)
+    close = difflib.get_close_matches(toks[0], list(bases.keys()), n=6, cutoff=0.72)
+    seen, out = set(), []
+    for w in close:
+        for g in sorted(bases[w], key=lambda x: (len(x["n"]), x["n"])):
+            if g["id"] not in seen:
+                seen.add(g["id"]); out.append(g)
+    return out[:limit]
+
+
+def goods_by_id(gid: int):
+    for g in load_goods():
+        if g["id"] == gid:
+            return g
+    return None
 
 
 # ─── Kimlar ko'ra oladi ──────────────────────────────────────────────────────
@@ -266,25 +295,70 @@ async def dori_search_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                              "❌ Не удалось подключиться к справочнику Dori.pro. Попробуйте позже.")
         return DORI_SEARCH
 
+    similar = False
+    if not hits:
+        hits = await run_read(similar_goods, txt)
+        similar = True
     if not hits:
         await wait.edit_text("🤷 Topilmadi. Boshqacha yozib ko'ring." if language == "uz"
                              else "🤷 Не найдено. Попробуйте написать иначе.")
         return DORI_SEARCH
 
-    shown = hits[:MAX_RESULTS]
-    head = (f"🔎 Topildi: {len(hits)} ta" if language == "uz" else f"🔎 Найдено: {len(hits)}")
-    if len(hits) > MAX_RESULTS:
-        head += (f" (birinchi {MAX_RESULTS} tasi; aniqroq yozing)" if language == "uz"
-                 else f" (первые {MAX_RESULTS}; уточните запрос)")
-    text = head + "\n\n" + "\n\n".join(_fmt(g, language) for g in shown)
-    if len(text) > 4000:
-        text = text[:3990] + "…"
-    await wait.edit_text(text, parse_mode="HTML")
-    await update.message.reply_text("✏️ Yana dori nomini yozing yoki «Orqaga»." if language == "uz"
-                                    else "✏️ Введите ещё название или «Назад».")
+    # Bitta topilsa — darhol ma'lumot
+    if len(hits) == 1 and not similar:
+        await wait.edit_text(_fmt(hits[0], language), parse_mode="HTML")
+        return DORI_SEARCH
+
+    # Bir nechta — tugmalar: qaysi birini ko'rsatay?
+    shown = hits[:MAX_BUTTONS]
+    ctx.user_data["dq_last"] = [g["id"] for g in shown]
+    kb = [[InlineKeyboardButton(g["name"][:60], callback_data=f"dq:{g['id']}")] for g in shown]
+    if len(shown) > 1:
+        kb.append([InlineKeyboardButton("📋 Hammasini ko'rsatish" if language == "uz" else "📋 Показать все",
+                                        callback_data="dq:all")])
+    if similar:
+        head = ("🤔 Aynan shunday dori topilmadi. Shunga o'xshashlari:" if language == "uz"
+                else "🤔 Точно такого нет. Похожие:")
+    else:
+        head = (f"🔎 Topildi: {len(hits)} ta. Qaysi birini ko'rsatay?" if language == "uz"
+                else f"🔎 Найдено: {len(hits)}. Какой показать?")
+        if len(hits) > MAX_BUTTONS:
+            head += (f"\n(birinchi {MAX_BUTTONS} tasi; aniqroq yozsangiz, ro'yxat qisqaradi)" if language == "uz"
+                     else f"\n(первые {MAX_BUTTONS}; уточните запрос)")
+    await wait.edit_text(head, reply_markup=InlineKeyboardMarkup(kb))
+    return DORI_SEARCH
+
+
+async def dori_pick_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Ro'yxatdan dori tanlanganda (dq:<id>) yoki «Hammasini ko'rsatish» (dq:all)."""
+    from attendance import run_read
+    q = update.callback_query
+    await q.answer()
+    language = ctx.user_data.get("lang", "uz")
+    key = q.data.split(":", 1)[1]
+    if key == "all":
+        ids = ctx.user_data.get("dq_last") or []
+        goods = [g for g in [await run_read(goods_by_id, i) for i in ids] if g]
+        if not goods:
+            await q.message.reply_text("⚠️ Ro'yxat eskirgan, qayta qidiring." if language == "uz"
+                                       else "⚠️ Список устарел, повторите поиск.")
+            return DORI_SEARCH
+        text = "\n\n".join(_fmt(g, language) for g in goods)
+        for i in range(0, len(text), 3900):
+            await q.message.reply_text(text[i:i + 3900], parse_mode="HTML")
+        return DORI_SEARCH
+    g = await run_read(goods_by_id, int(key))
+    if not g:
+        await q.message.reply_text("⚠️ Topilmadi, qayta qidiring." if language == "uz"
+                                   else "⚠️ Не найдено, повторите поиск.")
+        return DORI_SEARCH
+    await q.message.reply_text(_fmt(g, language), parse_mode="HTML")
     return DORI_SEARCH
 
 
 def get_dori_states() -> dict:
     _refresh_access_bg()   # bot ishga tushganda ruxsat ro'yxatini oldindan yuklab qo'yamiz
-    return {DORI_SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, dori_search_handler)]}
+    return {DORI_SEARCH: [
+        MessageHandler(filters.TEXT & ~filters.COMMAND, dori_search_handler),
+        CallbackQueryHandler(dori_pick_callback, pattern=r"^dq:"),
+    ]}
