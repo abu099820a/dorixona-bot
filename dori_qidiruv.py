@@ -295,10 +295,10 @@ def _fmt(g: dict, language: str = "uz") -> str:
     if g["producer"]:
         lines.append(f"🏭 {html.escape(g['producer'])}")
     if language == "uz":
-        lines.append(f"{icon} Turi: <b>{prev}</b>")
+        lines.append(f"{icon} Status: <b>{prev}</b>")
         lines.append(f"👤 Ta'minotchi: <b>{html.escape(resp)}</b>")
     else:
-        lines.append(f"{icon} Тип: <b>{prev}</b>")
+        lines.append(f"{icon} Статус: <b>{prev}</b>")
         lines.append(f"👤 Снабженец: <b>{html.escape(resp)}</b>")
     return "\n".join(lines)
 
