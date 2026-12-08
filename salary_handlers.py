@@ -1617,7 +1617,7 @@ def save_new_firma(firma_nomi: str, username: str = "",
         if col_phone:     new_row[col_phone - 1]     = ph
         if col_tid:       new_row[col_tid - 1]        = tid
         if col_username:  new_row[col_username - 1]   = uname
-        ws.append_row(new_row)
+        _append_row_at_end(ws, new_row, all_values)
         logger.info(f"[FIRMS] Yangi firma qo'shildi: '{firma_nomi}' shartnoma='{sh}'")
 
         # SHEETS_ID → "Firmalar" ga ham yozish
@@ -1656,7 +1656,7 @@ def save_new_firma(firma_nomi: str, username: str = "",
                     nr2[col_ph2 - 1] = ph
                     nr2[col_t2  - 1] = tid
                     nr2[col_u2  - 1] = uname
-                    ws2.append_row(nr2)
+                    _append_row_at_end(ws2, nr2, all2)
         except Exception as e2:
             logger.error(f"[FIRMS2] SHEETS_ID yozishda xato: {e2}")
 
@@ -1664,6 +1664,24 @@ def save_new_firma(firma_nomi: str, username: str = "",
     except Exception as e:
         logger.error(f"[FIRMS] save_new_firma xato: {e}")
         return False
+
+
+def _append_row_at_end(ws, row: list, all_values: list | None = None) -> int:
+    """Qatorni varaqning ENG OXIRGI to'ldirilgan qatoridan keyin yozadi
+    (append_row ba'zan jadval o'rtasidagi bo'sh qatorga yozib qo'yardi).
+    Yozilgan qator raqamini qaytaradi."""
+    if all_values is None:
+        all_values = ws.get_all_values()
+    last = 0
+    for i, r in enumerate(all_values, start=1):
+        if any(str(c).strip() for c in r):
+            last = i
+    idx = last + 1
+    if idx > ws.row_count:
+        ws.add_rows(idx - ws.row_count + 50)
+    end_col = _col_letter(max(len(row), 1))
+    ws.update(f"A{idx}:{end_col}{idx}", [row], value_input_option="USER_ENTERED")
+    return idx
 
 
 def _col_letter(n: int) -> str:
@@ -1713,6 +1731,77 @@ def save_firma_contact_to_tolovlar(firma_nomi: str, phone: str = "",
 
 
 TOLOVLAR_WS_NAME = "To'lovlar"
+
+
+def upsert_firma_to_tolovlar(firma_nomi: str, shartnoma: str = "",
+                             phone: str = "", telegram_id=None) -> str:
+    """
+    Firmani SALARY_SHEET_ID → "To'lovlar" varag'iga yozadi:
+      - Firma (va shartnoma) allaqachon bor bo'lsa → shu qator(lar)da
+        Тел рақами va ID yangilanadi (bo'sh shartnoma bo'lsa to'ldiriladi);
+      - Yo'q bo'lsa → varaqning ENG OXIRIGA yangi qator qo'shiladi.
+    Ustunlar sarlavha bo'yicha topiladi (A Firma nomi | B Shartnoma raqami |
+    C INN | D Тел рақами | E ID — topilmasa shu tartib ishlatiladi).
+    Qaytaradi: "yangilandi" | "qo'shildi" | "xato".
+    """
+    try:
+        sh_ = _get_client().open_by_key(SALARY_SHEET_ID)
+        ws = _find_worksheet_flexible(sh_, TOLOVLAR_WS_NAME)
+        allv = ws.get_all_values()
+        headers = [str(h).strip().lower() for h in (allv[0] if allv else [])]
+
+        def _col(pred, default):
+            for i, h in enumerate(headers, start=1):
+                if pred(h):
+                    return i
+            return default
+        c_name = _col(lambda h: "firma" in h or "фирма" in h, 1)
+        c_sh   = _col(lambda h: "shartnoma" in h or "договор" in h or "шартнома" in h, 2)
+        c_ph   = _col(lambda h: "тел" in h or "tel" in h, 4)
+        c_id   = _col(lambda h: h in ("id", "telegramid", "telegram id", "ид"), 5)
+
+        ph  = _norm_phone_for_firma(phone) if phone else ""
+        tid = str(telegram_id) if telegram_id else ""
+        sh  = (shartnoma or "").strip()
+        target = _norm_firma_nomi(firma_nomi)
+
+        def _cell(r, c):
+            return str(r[c - 1]).strip() if len(r) >= c else ""
+
+        rows = [(i, r) for i, r in enumerate(allv[1:], start=2)
+                if r and _norm_firma_nomi(_cell(r, c_name)) == target]
+        if sh:
+            same = [(i, r) for i, r in rows
+                    if _cell(r, c_sh).lower() in ("", sh.lower())]
+        else:
+            same = rows
+
+        if same:
+            batch = []
+            for i, r in same:
+                if ph:
+                    batch.append({"range": f"{_col_letter(c_ph)}{i}", "values": [[ph]]})
+                if tid:
+                    batch.append({"range": f"{_col_letter(c_id)}{i}", "values": [[tid]]})
+                if sh and not _cell(r, c_sh):
+                    batch.append({"range": f"{_col_letter(c_sh)}{i}", "values": [[sh]]})
+            if batch:
+                ws.batch_update(batch)
+            logger.info(f"[FIRMS] To'lovlar: '{firma_nomi}' yangilandi ({len(same)} qator)")
+            return "yangilandi"
+
+        width = max(len(allv[0]) if allv else 0, c_name, c_sh, c_ph, c_id)
+        new_row = [""] * width
+        new_row[c_name - 1] = firma_nomi
+        new_row[c_sh - 1]   = sh
+        new_row[c_ph - 1]   = ph
+        new_row[c_id - 1]   = tid
+        idx = _append_row_at_end(ws, new_row, allv)
+        logger.info(f"[FIRMS] To'lovlar: '{firma_nomi}' oxiriga qo'shildi ({idx}-qator)")
+        return "qo'shildi"
+    except Exception as e:
+        logger.error(f"[FIRMS] upsert_firma_to_tolovlar xato: {e}")
+        return "xato"
 
 
 def _find_worksheet_flexible(sh, target_name: str):
@@ -7336,13 +7425,14 @@ async def firm_add_username_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
             # PHARMACY_SHEET_ID Firmalar ga ham auth uchun yangilaymiz
             if ok:
                 await run_write(save_new_firma, firma_nomi, "", phone, tid, shartnoma)
-            # save_firma_contact_to_tolovlar CHAQIRILMAYDI —
-            # u barcha qatorlarni yangilaydi, biz esa faqat bitta qator yangiladik
+                # To'lovlar: shu firma+shartnoma qatori yangilanadi, yo'q bo'lsa oxiriga qo'shiladi
+                await run_write(upsert_firma_to_tolovlar, firma_nomi, shartnoma, phone, tid)
         else:
             # Yangi firma — To'lovlar dagi barcha mos qatorlarga yozish mumkin
             ok = await run_write(save_new_firma, firma_nomi, "", phone, tid, shartnoma)
             if ok:
-                await run_write(save_firma_contact_to_tolovlar, firma_nomi, phone, tid)
+                # To'lovlar: bor bo'lsa yangilanadi, yo'q bo'lsa ENG OXIRIGA qo'shiladi
+                await run_write(upsert_firma_to_tolovlar, firma_nomi, shartnoma, phone, tid)
 
         if ok:
             if tid:
@@ -7400,6 +7490,7 @@ async def firm_add_username_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
 
     ok = await run_write(save_new_firma, firma_nomi, username, shartnoma=shartnoma)
     if ok:
+        await run_write(upsert_firma_to_tolovlar, firma_nomi, shartnoma)
         await msg.edit_text(
             f"✅ <b>{_html.escape(firma_nomi)}</b> — qo'shildi!\n\n"
             f"👤 Telegram: <b>@{_html.escape(username)}</b>\n\n"
