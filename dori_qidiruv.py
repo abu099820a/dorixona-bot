@@ -275,6 +275,18 @@ def _back(language):
     return "⬅️ Orqaga" if language == "uz" else "⬅️ Назад"
 
 
+def _btn_label(g: dict) -> str:
+    """Tugma matni: dori nomi + zavod (masalan: «ОМЕГА-3 FULL ТАБ 1000МГ · SOLGAR»)."""
+    prod = (g.get("producer") or "").split(",")[0].strip()
+    name = g["name"]
+    if prod:
+        room = 60 - len(prod) - 3
+        if len(name) > room:
+            name = name[:max(room - 1, 20)] + "…"
+        return f"{name} · {prod}"[:64]
+    return name[:64]
+
+
 def _fmt(g: dict, language: str = "uz") -> str:
     prev = PREVALENCE.get(g["prev"], "не задано")
     icon = PREV_ICON.get(g["prev"], "▫️")
@@ -284,7 +296,7 @@ def _fmt(g: dict, language: str = "uz") -> str:
         lines.append(f"🏭 {html.escape(g['producer'])}")
     if language == "uz":
         lines.append(f"{icon} Turi: <b>{prev}</b>")
-        lines.append(f"👤 Snabjenets: <b>{html.escape(resp)}</b>")
+        lines.append(f"👤 Ta'minotchi: <b>{html.escape(resp)}</b>")
     else:
         lines.append(f"{icon} Тип: <b>{prev}</b>")
         lines.append(f"👤 Снабженец: <b>{html.escape(resp)}</b>")
@@ -358,7 +370,7 @@ async def dori_search_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # Bir nechta — tugmalar: qaysi birini ko'rsatay?
     shown = hits[:MAX_BUTTONS]
     ctx.user_data["dq_last"] = [g["id"] for g in shown]
-    kb = [[InlineKeyboardButton(g["name"][:60], callback_data=f"dq:{g['id']}")] for g in shown]
+    kb = [[InlineKeyboardButton(_btn_label(g), callback_data=f"dq:{g['id']}")] for g in shown]
     if len(shown) > 1:
         kb.append([InlineKeyboardButton("📋 Hammasini ko'rsatish" if language == "uz" else "📋 Показать все",
                                         callback_data="dq:all")])
