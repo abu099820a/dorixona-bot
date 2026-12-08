@@ -169,7 +169,7 @@ T = {
         "not_found": "❌ Hech narsa topilmadi. Qaytadan urinib ko'ring.",
         "similar": "🔍 Siz quyidagilarni nazarda tutdingizmi?",
         "found_many": "✅ *{n} ta topildi.* Birini tanlang:",
-        "excel_cap": "📊 Vaksin Med — barcha filiallar ro'yxati",
+        "excel_cap": "📊 Vaksina Med — barcha filiallar ro'yxati",
         "km": "km uzoqlikda",
         "all_districts": "📋 Barcha filiallar",
         "list_title": "📋 *Filiallar ro'yxati* ({start}-{end} / {total}):",
@@ -193,14 +193,14 @@ T = {
         "by_name": "🔤 По названию",
         "by_region": "🗺 По региону",
         "nearest": "📍 Ближайший филиал",
-        "office_loc": "🏢 Офис/склад локация",
+        "office_loc": "🏢 Локация офиса/склада",
         "excel_btn": "📊 Скачать Excel",
         "map_btn": "🗺 Все филиалы на карте",
-        "attendance_btn": "📋 Davomat",
+        "attendance_btn": "📋 Посещаемость",
         "register_btn": "📝 Регистрация",
         "reports_btn": "📊 Отчёты и оплаты",
         "appeal_btn": "📩 Обращение",
-        "eksklyuziv_btn": "📦 Эксклюзив товар",
+        "eksklyuziv_btn": "📦 Эксклюзивный товар",
         "admin_panel_btn": "⚙️ Админ-панель",
         "admin_panel_menu": "⚙️ *Админ-панель* — выберите раздел:",
         "get_report_btn": "📊 Получить отчёт",
@@ -215,7 +215,7 @@ T = {
         "not_found": "❌ Ничего не найдено. Попробуйте снова.",
         "similar": "🔍 Возможно вы имели в виду:",
         "found_many": "✅ *Найдено {n}.* Выберите один:",
-        "excel_cap": "📊 Vaksin Med — список всех филиалов",
+        "excel_cap": "📊 Vaksina Med — список всех филиалов",
         "km": "км от вас",
         "all_districts": "📋 Все филиалы",
         "list_title": "📋 *Список филиалов* ({start}-{end} / {total}):",
@@ -523,8 +523,12 @@ def search_keyboard(language, is_admin=False, uid=None):
     except Exception:
         pass
     if is_admin:
-        rows.append(["➕ Dorixona qo'shish", "✏️ Dorixona tahrirlash"])
-        rows.append(["📢 Kanalga yuborish"])
+        if language == "ru":
+            rows.append(["➕ Добавить аптеку", "✏️ Редактировать аптеку"])
+            rows.append(["📢 Отправить в канал"])
+        else:
+            rows.append(["➕ Dorixona qo'shish", "✏️ Dorixona tahrirlash"])
+            rows.append(["📢 Kanalga yuborish"])
     rows.append([T[language]["back"]])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
 
@@ -854,13 +858,13 @@ async def search_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         from dori_qidiruv import dori_search_enter
         return (await dori_search_enter(update, ctx)) or SEARCH_MENU
 
-    elif is_admin and txt == "➕ Dorixona qo'shish":
+    elif is_admin and txt in ("➕ Dorixona qo'shish", "➕ Добавить аптеку"):
         return await dorixona_add_start(update, ctx)
 
-    elif is_admin and txt == "✏️ Dorixona tahrirlash":
+    elif is_admin and txt in ("✏️ Dorixona tahrirlash", "✏️ Редактировать аптеку"):
         return await dorixona_edit_start(update, ctx)
 
-    elif is_admin and txt == "📢 Kanalga yuborish":
+    elif is_admin and txt in ("📢 Kanalga yuborish", "📢 Отправить в канал"):
         return await dorixona_kanal_start(update, ctx)
 
     elif txt == T[language]["nearest"]:

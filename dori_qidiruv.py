@@ -8,10 +8,11 @@ spravochnigidan (External API: /v1/references/goods) topib ko'rsatadi:
   • qaysi snabjenetsga qarashli
 
 Railway Variables:
-  DORI_API_TOKEN   — Dori.pro tokeni (MAJBURIY, kodga yozilmaydi)
+  DORI_API_TOKEN   — Dori.pro tokeni (ixtiyoriy; bo'lsa turi/snabjenets yangilanib turadi)
   DORI_X_SERVICE   — ixtiyoriy (standart: javohir)
   DORI_X_TIN       — ixtiyoriy (standart: 303550628)
-Spravochnik har 6 soatda Dori.pro dan qayta yuklanadi.
+Qidiruv bot papkasidagi spravochnik.csv dan darhol ishlaydi; Dori.pro dan yangi
+ma'lumot fonda (har 6 soatda) yuklanib, keshni almashtiradi. Token bo'lmasa — faqat fayl.
 """
 
 import os
@@ -86,26 +87,71 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def load_goods(force: bool = False) -> list:
-    """Spravochnikni keshdan qaytaradi, eskirgan bo'lsa Dori.pro dan qayta yuklaydi."""
-    if not force and _cache["goods"] and time.time() - _cache["ts"] < CACHE_TTL:
-        return _cache["goods"]
+SPRAV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spravochnik.csv")
+_refresh_goods = {"on": False}
+
+
+def _load_local() -> list:
+    """Bot papkasidagi spravochnik.csv (id;name;producer;prev;snab) — bir zumda yuklanadi."""
+    import csv
+    goods = []
+    try:
+        with open(SPRAV_FILE, encoding="utf-8") as f:
+            for r in csv.DictReader(f, delimiter=";"):
+                try:
+                    prev = int(r.get("prev") or 0)
+                except ValueError:
+                    prev = 0
+                goods.append({"id": int(r["id"]), "name": r["name"], "n": _norm(r["name"]),
+                              "producer": r.get("producer", ""), "prev": prev,
+                              "resp": None, "snab": (r.get("snab") or "").strip()})
+        logger.info(f"[DORI] Fayldan yuklandi: {len(goods)} ta dori")
+    except Exception as e:
+        logger.error(f"[DORI] spravochnik.csv o'qishda xato: {e}")
+    return goods
+
+
+def _load_from_api() -> list:
     producers = {p["id"]: p.get("name", "") for p in _get_all("/references/producers")}
     goods = []
     for g in _get_all("/references/goods"):
         if g.get("is_deleted") or g.get("is_draft"):
             continue
-        goods.append({
-            "id": g["id"],
-            "name": g.get("name", ""),
-            "n": _norm(g.get("name", "")),
-            "producer": producers.get(g.get("producer"), ""),
-            "prev": g.get("prevalence"),
-            "resp": g.get("responsible"),
-        })
-    _cache.update(ts=time.time(), goods=goods, producers=producers)
-    logger.info(f"[DORI] Spravochnik yuklandi: {len(goods)} ta dori")
+        goods.append({"id": g["id"], "name": g.get("name", ""), "n": _norm(g.get("name", "")),
+                      "producer": producers.get(g.get("producer"), ""),
+                      "prev": g.get("prevalence"), "resp": g.get("responsible"),
+                      "snab": RESPONSIBLE.get(g.get("responsible"), "")})
     return goods
+
+
+def _refresh_from_api_bg():
+    """Dori.pro dan yangi ma'lumotni FONDA yuklaydi — qidiruv kutib qolmaydi."""
+    import threading
+    if _refresh_goods["on"] or not os.getenv("DORI_API_TOKEN", "").strip():
+        return
+    _refresh_goods["on"] = True
+
+    def _run():
+        try:
+            goods = _load_from_api()
+            if goods:
+                _cache.update(ts=time.time(), goods=goods)
+                logger.info(f"[DORI] Dori.pro dan yangilandi: {len(goods)} ta dori")
+        except Exception as e:
+            logger.warning(f"[DORI] Dori.pro dan yangilab bo'lmadi (fayldagisi ishlatiladi): {e}")
+            _cache["ts"] = time.time() - CACHE_TTL + 1800   # 30 daqiqadan keyin qayta urinadi
+        finally:
+            _refresh_goods["on"] = False
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def load_goods(force: bool = False) -> list:
+    """Hech qachon kutib qolmaydi: avval fayldagi spravochnik, Dori.pro dan yangisi fonda yuklanadi."""
+    if not _cache["goods"]:
+        _cache["goods"] = _load_local()
+    if force or time.time() - _cache["ts"] > CACHE_TTL:
+        _refresh_from_api_bg()
+    return _cache["goods"]
 
 
 def search_goods(query: str) -> list:
@@ -232,7 +278,7 @@ def _back(language):
 def _fmt(g: dict, language: str = "uz") -> str:
     prev = PREVALENCE.get(g["prev"], "не задано")
     icon = PREV_ICON.get(g["prev"], "▫️")
-    resp = RESPONSIBLE.get(g["resp"], "—")
+    resp = g.get("snab") or RESPONSIBLE.get(g.get("resp"), "") or "—"
     lines = [f"💊 <b>{html.escape(g['name'])}</b>"]
     if g["producer"]:
         lines.append(f"🏭 {html.escape(g['producer'])}")
@@ -358,6 +404,7 @@ async def dori_pick_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 def get_dori_states() -> dict:
     _refresh_access_bg()   # bot ishga tushganda ruxsat ro'yxatini oldindan yuklab qo'yamiz
+    load_goods()           # fayldagi spravochnik darhol, Dori.pro dan yangisi fonda
     return {DORI_SEARCH: [
         MessageHandler(filters.TEXT & ~filters.COMMAND, dori_search_handler),
         CallbackQueryHandler(dori_pick_callback, pattern=r"^dq:"),
