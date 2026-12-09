@@ -51,34 +51,11 @@ BTN_TAYYOR   = "✅ Tayyor"
 BTN_BEKOR    = "❌ Bekor qilish"
 BTN_TASKS    = "📥 Tayyor topshiriqlar"
 
-# Rus tilidagi variantlar (foydalanuvchi tili ru bo'lsa shular ko'rinadi)
-BTN_ODDIY_RU    = "📝 Обычное обращение"
-BTN_VOZVRAT_RU  = "📦 Возврат на склад"
-BTN_PEREMESH_RU = "🔄 Перемещение"
-BTN_TAYYOR_RU   = "✅ Готово"
-BTN_BEKOR_RU    = "❌ Отмена"
-BTN_TASKS_RU    = "📥 Готовые задания"
-
-_RU = {BTN_ODDIY: BTN_ODDIY_RU, BTN_VOZVRAT: BTN_VOZVRAT_RU, BTN_PEREMESH: BTN_PEREMESH_RU,
-       BTN_TAYYOR: BTN_TAYYOR_RU, BTN_BEKOR: BTN_BEKOR_RU, BTN_TASKS: BTN_TASKS_RU}
-
-
-def _b(btn: str, ctx_or_lang) -> str:
-    """Tugma matni foydalanuvchi tilida."""
-    lang = ctx_or_lang if isinstance(ctx_or_lang, str) else ctx_or_lang.user_data.get("lang", "uz")
-    return _RU.get(btn, btn) if lang == "ru" else btn
-
-
-def _is(txt: str, btn: str) -> bool:
-    """Bosilgan tugma shu tugmami (o'zbekcha yoki ruscha matni)."""
-    return txt in (btn, _RU.get(btn, btn))
-
 
 def dorixona_type_keyboard(language: str = "uz"):
     back_txt = "⬅️ Назад" if language == "ru" else "⬅️ Orqaga"
     return ReplyKeyboardMarkup(
-        [[_b(BTN_ODDIY, language)], [_b(BTN_VOZVRAT, language)], [_b(BTN_PEREMESH, language)],
-         [_b(BTN_TASKS, language)], [back_txt]],
+        [[BTN_ODDIY], [BTN_VOZVRAT], [BTN_PEREMESH], [BTN_TASKS], [back_txt]],
         resize_keyboard=True,
     )
 
@@ -162,7 +139,8 @@ def match_filial(raw: str, base: dict):
     if not n:
         return None, "bo'sh"
     # Filial raqami bilan yozilgan bo'lsa: "48" yoki "48 - ШАХРИСТАНСКИЙ"
-    mnum = re.match(r"^\s*(\d+)\s*(-|$)", str(raw))
+    # "16-ЙИЛЛИК" kabi nomlar raqam deb olinmasin: chiziqchadan keyin bo'sh joy bo'lishi shart
+    mnum = re.match(r"^\s*(\d+)\s*(?:-\s|$)", str(raw))
     if mnum and mnum.group(1) in ph:
         return mnum.group(1), "aniq"
     if n in alias and alias[n] in ph:
@@ -681,12 +659,6 @@ async def show_dorixona_type_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE
         f"{BTN_VOZVRAT} — skrinshot/Excel → har filialga o'z ro'yxati\n"
         f"{BTN_PEREMESH} — tayyor Excel → beruvchi va qabul qiluvchiga\n"
         f"{BTN_TASKS} — Claude tayyorlagan ro'yxatlar"
-    ) if language != "ru" else (
-        "💊 *Обращение в аптеки* — выберите тип:\n\n"
-        f"{BTN_ODDIY_RU} — текстовое сообщение\n"
-        f"{BTN_VOZVRAT_RU} — скриншот/Excel → каждой аптеке свой список\n"
-        f"{BTN_PEREMESH_RU} — готовый Excel → отправителю и получателю\n"
-        f"{BTN_TASKS_RU} — списки, подготовленные Claude"
     )
     try:
         await update.message.reply_text(text, parse_mode="Markdown",
@@ -713,7 +685,7 @@ async def dorixona_type_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return APPEAL_MENU
 
-    if _is(txt, BTN_ODDIY):
+    if txt == BTN_ODDIY:
         ctx.user_data["appeal_kind"] = "dorixona"
         await update.message.reply_text(
             "💊 Dorixonalarga qanday yubormoqchisiz?",
@@ -721,7 +693,7 @@ async def dorixona_type_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return APPEAL_DORIXONA_TARGET
 
-    if _is(txt, BTN_VOZVRAT):
+    if txt == BTN_VOZVRAT:
         for k in ("vz_title", "vz_sklad", "vz_src", "vz_src_opts", "vz_src_pick"):
             ctx.user_data.pop(k, None)
         ctx.user_data["vz_rows"] = []
@@ -736,21 +708,21 @@ async def dorixona_type_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"*{BTN_BY_PRED}* — spravochnikdagi predstavitelstvo bo'yicha\n\n"
             "📚 Spravochnikni yangilash uchun «итоговый справочник» (.csv yoki .xlsx) faylini shu yerga yuboring.",
             parse_mode="Markdown",
-            reply_markup=ReplyKeyboardMarkup([[BTN_BY_POST, BTN_BY_PRED], [_b(BTN_TAYYOR, ctx)], [_b(BTN_BEKOR, ctx)]],
+            reply_markup=ReplyKeyboardMarkup([[BTN_BY_POST, BTN_BY_PRED], [BTN_TAYYOR], [BTN_BEKOR]],
                                              resize_keyboard=True),
         )
         return VOZVRAT_UPLOAD
 
-    if _is(txt, BTN_TASKS):
+    if txt == BTN_TASKS:
         return await cv_list_tasks(update, ctx)
 
-    if _is(txt, BTN_PEREMESH):
+    if txt == BTN_PEREMESH:
         await update.message.reply_text(
             "🔄 *Peremeshenie*\n\n"
             "Tayyor tahlil qilingan *Excel* faylni yuboring "
             "(ustunlar: Откуда, Наименование, Количество, Куда).",
             parse_mode="Markdown",
-            reply_markup=ReplyKeyboardMarkup([[_b(BTN_BEKOR, ctx)]], resize_keyboard=True),
+            reply_markup=ReplyKeyboardMarkup([[BTN_BEKOR]], resize_keyboard=True),
         )
         return PEREMESH_UPLOAD
 
@@ -771,13 +743,13 @@ async def vozvrat_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     # ── Matn ──
     if msg.text:
         txt = msg.text.strip()
-        if _is(txt, BTN_BEKOR):
+        if txt == BTN_BEKOR:
             await _back_to_main(ctx, msg.chat_id, "❌ Bekor qilindi.")
             from bot import MENU
             return MENU
         if txt in (BTN_BY_POST, BTN_BY_PRED):
             return await vz_src_start(update, ctx, "post" if txt == BTN_BY_POST else "pred")
-        if _is(txt, BTN_TAYYOR):
+        if txt == BTN_TAYYOR:
             if not rows:
                 await msg.reply_text("⚠️ Hali hech qanday ma'lumot yuklanmadi. Skrinshot yoki Excel yuboring.")
                 return VOZVRAT_UPLOAD
@@ -946,7 +918,7 @@ async def _vozvrat_analyze_and_preview(update: Update, ctx: ContextTypes.DEFAULT
 async def vozvrat_confirm_text_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Tasdiqlash bosqichida: alias yozilsa — qayta tahlil; Bekor — chiqish."""
     txt = (update.message.text or "").strip()
-    if _is(txt, BTN_BEKOR):
+    if txt == BTN_BEKOR:
         await _back_to_main(ctx, update.effective_chat.id, "❌ Bekor qilindi.")
         from bot import MENU
         return MENU
@@ -1276,7 +1248,7 @@ async def vz_src_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE, mode: str
     await update.message.reply_text(
         f"🔎 {what.capitalize()} nomining bir qismini yozing (masalan: `эмир`):",
         parse_mode="Markdown",
-        reply_markup=ReplyKeyboardMarkup([[_b(BTN_BEKOR, ctx)]], resize_keyboard=True),
+        reply_markup=ReplyKeyboardMarkup([[BTN_BEKOR]], resize_keyboard=True),
     )
     return VZ_SRC_SEARCH
 
@@ -1284,7 +1256,7 @@ async def vz_src_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE, mode: str
 async def vz_src_search_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     from attendance import run_read
     txt = (update.message.text or "").strip()
-    if _is(txt, BTN_BEKOR):
+    if txt == BTN_BEKOR:
         await _back_to_main(ctx, update.effective_chat.id, "❌ Bekor qilindi.")
         from bot import MENU
         return MENU
@@ -1366,7 +1338,7 @@ async def vz_src_pick_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def vz_src_date_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     import datetime as _d
     txt = (update.message.text or "").strip()
-    if _is(txt, BTN_BEKOR):
+    if txt == BTN_BEKOR:
         await _back_to_main(ctx, update.effective_chat.id, "❌ Bekor qilindi.")
         from bot import MENU
         return MENU
@@ -1448,7 +1420,7 @@ async def peremesh_upload_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE
     msg = update.message
     from bot import MENU
     if msg.text:
-        if _is(msg.text.strip(), BTN_BEKOR):
+        if msg.text.strip() == BTN_BEKOR:
             await _back_to_main(ctx, msg.chat_id, "❌ Bekor qilindi.")
             return MENU
         await msg.reply_text("📎 Peremeshenie Excel faylini (.xlsx) yuboring.")
@@ -1524,7 +1496,7 @@ async def _peremesh_analyze_and_preview(update: Update, ctx: ContextTypes.DEFAUL
 
 async def peremesh_confirm_text_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     txt = (update.message.text or "").strip()
-    if _is(txt, BTN_BEKOR):
+    if txt == BTN_BEKOR:
         await _back_to_main(ctx, update.effective_chat.id, "❌ Bekor qilindi.")
         from bot import MENU
         return MENU
