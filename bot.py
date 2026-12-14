@@ -25,14 +25,12 @@ if _creds and not os.path.exists("credentials.json"):
 # -------------------------------------------------------------------------------
 
 import math, io, re
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 import pandas as pd
-from registration_handlers import reg_enter as register_enter, get_reg_states
 from dori_qidiruv import get_dori_states
 from salary_handlers import (
-    cmd_send_salaries, get_sal_states, SAL_WAIT_ZIP,
+    get_sal_states,
     reports_menu_enter, reports_menu_handler, REPORTS_MENU,
-    cmd_sync_oylik, appeal_menu_enter,
+    appeal_menu_enter,
     appeal_response_button, appeal_comment_catcher,
     ADMIN_IDS, SUPER_ADMIN_ID, ADMIN_FIRM_REPORT_SEARCH,
     FIRM_ADD_NAME, FIRM_ADD_USERNAME,
@@ -47,13 +45,6 @@ from salary_handlers import (
     _translate_uz_to_ru,
 )
 from exclusive_handlers import cmd_eksklyuziv, get_eks_states, get_eks_callbacks
-from attendance_handlers import (
-    att_enter, get_att_states,
-    ATT_PHONE, ATT_MENU, ATT_LOCATION,
-    ATT_ZAMENA_FILIAL, ATT_ZAMENA_LOCATION,
-    cmd_init_month, cmd_calc_hours,
-    cmd_sync_pharmacists, cmd_fill_codes, cmd_fix_latlon, cmd_fill_phones,
-)
 from thefuzz import process as fuzz_process
 from telegram import (
     Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, KeyboardButton,
@@ -463,14 +454,6 @@ def admin_panel_keyboard(language, uid=None, is_super=False):
         return is_super or True  # eski is_super parametri bilan chaqirilganda
 
     rows = []
-    row1 = []
-    if _can("davomat"):
-        row1.append(T[language]["attendance_btn"])
-    if _can("royxat"):
-        row1.append(T[language]["register_btn"])
-    if row1:
-        rows.append(row1)
-
     row2 = []
     # Hisobotlar tugmasi — agar subpanellardan biri ruxsat etilgan bo'lsa
     if _can("hisobot_olish") or _can("hisobot_yuklash") or _can("firma_qoshish"):
@@ -809,7 +792,7 @@ async def admin_panel_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     chunki nazariy jihatdan (masalan eski, admin bo'lmagan foydalanuvchi
     biror sabab bilan shu holatga tushib qolsa) himoyasiz qolmasligi
     uchun. Har bir bo'lim tugmasi avvalgi, allaqachon sinovdan o'tgan
-    funksiyalarga (att_enter, register_enter va h.k.) o'zgarishsiz
+    funksiyalarga o'zgarishsiz
     yo'naltiriladi — faqat qaysi tugma orqali chaqirilishi o'zgargan.
     """
     language = get_lang(ctx)
@@ -825,13 +808,7 @@ async def admin_panel_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(T[language]["menu"], reply_markup=main_keyboard(language, is_admin, uid=uid), parse_mode="Markdown")
         return MENU
 
-    if txt == T[language]["attendance_btn"] and has_panel(uid, "davomat"):
-        return await att_enter(update, ctx)
-
-    elif txt == T[language]["register_btn"] and has_panel(uid, "royxat"):
-        return await register_enter(update, ctx)
-
-    elif txt == T[language]["reports_btn"] and (
+    if txt == T[language]["reports_btn"] and (
             has_panel(uid, "hisobot_olish") or
             has_panel(uid, "hisobot_yuklash") or
             has_panel(uid, "firma_qoshish")):
@@ -1163,85 +1140,8 @@ async def select_district(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     return SELECT_RESULT
 
 
-# Necha daqiqada bir marta avtomatik sinxronlansin (Railway'da
-# AUTO_SYNC_MINUTES environment o'zgaruvchisi orqali o'zgartirish mumkin,
-# kod qayta yozilmasin uchun).
-AUTO_SYNC_MINUTES = int(os.getenv("AUTO_SYNC_MINUTES", "5"))
-
-
-async def auto_sync_job():
-    """
-    Har AUTO_SYNC_MINUTES daqiqada (standart: 5) ishga tushadi.
-
-    "Farmatsevtlar" varag'idagi o'zgarishlarni (yangi xodim, filial/lavozim
-    almashishi, ishdan bo'shash) ikkala joyga ham ko'chiradi:
-    1) joriy oy "Davomat" varag'i — sync_pharmacists() (attendance.py)
-    2) "Oylik" va "Aksiya" varaqlari — sync_oylik_sheet() (salary_handlers.py)
-
-    MUHIM: avval bu funksiya yozilgan edi, lekin hech qayerda chaqirilmas
-    edi (APScheduler import qilingan, lekin ishga tushirilmagan) — shuning
-    uchun avtomatik sinxronizatsiya amalda HECH QACHON ishlamas edi.
-    Endi main()dagi _post_init() orqali ishga tushiriladi.
-    """
-    from datetime import datetime, timezone, timedelta
-    UZ_TZ = timezone(timedelta(hours=5))
-    now = datetime.now(UZ_TZ)
-    print(f"[AUTO SYNC] Boshlandi: {now.strftime('%d.%m.%Y %H:%M:%S')}")
-
-    try:
-        from attendance import sync_pharmacists, run_write
-        results = await run_write(sync_pharmacists)
-        if results.get("error"):
-            print(f"[AUTO SYNC] Davomat xato: {results['error']}")
-        else:
-            added = len(results.get('added', []))
-            updated = len(results.get('updated', []))
-            removed = len(results.get('removed', []))
-            print(f"[AUTO SYNC] Davomat: +{added} yangi, ~{updated} o'zgardi, -{removed} o'chirildi")
-    except Exception as e:
-        print(f"[AUTO SYNC] Davomat xato: {e}")
-
-    try:
-        from salary_handlers import sync_oylik_sheet
-        res2 = await run_write(sync_oylik_sheet)
-        if res2.get("error"):
-            print(f"[AUTO SYNC] Oylik xato: {res2['error']}")
-        else:
-            oylik_added = len(res2.get('oylik', {}).get('added', []))
-            oylik_removed = len(res2.get('oylik', {}).get('removed', []))
-            aksiya_added = len(res2.get('aksiya', {}).get('added', []))
-            aksiya_removed = len(res2.get('aksiya', {}).get('removed', []))
-            print(f"[AUTO SYNC] Oylik: +{oylik_added}/-{oylik_removed} ta, Aksiya: +{aksiya_added}/-{aksiya_removed} ta")
-            if res2.get("aksiya_error"):
-                print(f"[AUTO SYNC] Aksiya xato: {res2['aksiya_error']}")
-    except Exception as e:
-        print(f"[AUTO SYNC] Oylik xato: {e}")
-
-    print(f"[AUTO SYNC] Tugadi: {datetime.now(UZ_TZ).strftime('%d.%m.%Y %H:%M:%S')}")
-
-
 async def _post_init(app: Application):
-    """
-    Application.initialize() dan keyin, TO'G'RI ishga tushgan asyncio
-    event loop ICHIDA chaqiriladi (buni main() ichida to'g'ridan-to'g'ri
-    qilib bo'lmaydi — u yerda run_polling() hali loop'ni boshlamagan
-    bo'ladi, va AsyncIOScheduler noto'g'ri/mavjud bo'lmagan loop'ga
-    ulanib qolishi mumkin edi).
-    """
-    scheduler = AsyncIOScheduler()
-    scheduler.add_job(
-        auto_sync_job,
-        "interval",
-        minutes=AUTO_SYNC_MINUTES,
-        id="auto_sync_job",
-        misfire_grace_time=60,
-        coalesce=True,
-        max_instances=1,
-    )
-    scheduler.start()
-    app.bot_data["scheduler"] = scheduler
-    print(f"✅ Avto-sinxronizatsiya ishga tushdi (har {AUTO_SYNC_MINUTES} daqiqada)")
-
+    """Bot ishga tushgach: admin ruxsatlarini Sheet dan yuklaydi."""
     # Admin ruxsatlar matritsasini Sheet dan yuklaymiz
     try:
         from salary_handlers import reload_admin_permissions as _reload_perms
@@ -1318,15 +1218,13 @@ def main():
                 MessageHandler(filters.LOCATION, location_handler),
                 MessageHandler(filters.TEXT & ~filters.COMMAND, location_handler),
             ],
-            **get_att_states(),
-            **get_reg_states(),
             **get_sal_states(),
             **get_eks_states(),
         },
         fallbacks=[
             CommandHandler("start", start),
             # MUHIM: filters.ALL o'rniga filters.ALL & ~filters.COMMAND —
-            # aks holda /sync_oylik, /calc_hours kabi ConversationHandler
+            # aks holda /eksklyuziv, /chatid kabi ConversationHandler
             # tashqarisida ro'yxatdan o'tgan admin buyruqlari, agar
             # foydalanuvchi biror suhbat holatida bo'lsa (masalan
             # REPORTS_MENU), shu yerda "ushlanib qolib", bot tilni
@@ -1384,15 +1282,7 @@ def main():
 
     print("✅ Vaksin Med bot ishga tushdi!")
     from telegram.ext import CommandHandler as CmdHandler
-    app.add_handler(CmdHandler("init_month", cmd_init_month))
-    app.add_handler(CmdHandler("calc_hours", cmd_calc_hours))
-    app.add_handler(CmdHandler("sync_pharmacists", cmd_sync_pharmacists))
-    app.add_handler(CmdHandler("fill_codes", cmd_fill_codes))
-    app.add_handler(CmdHandler("fix_latlon", cmd_fix_latlon))
-    app.add_handler(CmdHandler("fill_phones", cmd_fill_phones))
-    app.add_handler(CmdHandler("send_salaries", cmd_send_salaries))
     app.add_handler(CmdHandler("eksklyuziv", cmd_eksklyuziv))
-    app.add_handler(CmdHandler("sync_oylik", cmd_sync_oylik))
 
     # Vaqtinchalik: chat ID ni qaytaruvchi buyruq (PAYMENT_GROUP_ID topish uchun)
     async def cmd_chatid(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
