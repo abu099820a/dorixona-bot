@@ -1423,240 +1423,17 @@ def get_firms_report() -> list:
 
 
 def payments_keyboard(language: str = "uz", is_admin: bool = False):
-    from telegram import ReplyKeyboardMarkup
-    if language == "ru":
-        rows = [
-            ["📤 Отправить файлы фирмам"],
-            ["📊 Получить мой отчёт"],
-        ]
-        if is_admin:
-            rows.append(["📥 Загрузить отчёт фирмы"])
-        rows.append(["⬅️ Назад"])
-        return ReplyKeyboardMarkup(rows, resize_keyboard=True)
-    rows = [
-        ["📤 Firmalarga fayl yuborish"],
-        ["📊 Hisobotimni olish"],
-    ]
-    if is_admin:
-        rows.append(["📥 Firma otchyotini yuklash"])
-    rows.append(["⬅️ Orqaga"])
-    return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+    """Eski admin "Отчёт va to'lovlar" menyusi — endi yagona Hisobotlar menyusi."""
+    from bot import firm_reports_keyboard
+    return firm_reports_keyboard(language, is_admin)
 
 
-async def payments_menu_enter(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    language = ctx.user_data.get("lang", "uz")
-    is_admin = update.effective_user.id in ADMIN_IDS
-    text = (
-        "📊 *Отчёт и оплаты*\n\nВыберите раздел:" if language == "ru"
-        else "📊 *Отчёт va to'lovlar*\n\nBo'limni tanlang:"
-    )
-    await update.message.reply_text(
-        text, parse_mode="Markdown", reply_markup=payments_keyboard(language, is_admin)
-    )
-    return PAYMENTS_MENU
-
-
-async def payments_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    language = ctx.user_data.get("lang", "uz")
-    is_admin = update.effective_user.id in ADMIN_IDS
-    txt = update.message.text.strip() if update.message and update.message.text else ""
-
-    back_txt = "⬅️ Назад" if language == "ru" else "⬅️ Orqaga"
-    firm_send_txt = "📤 Отправить файлы фирмам" if language == "ru" else "📤 Firmalarga fayl yuborish"
-    my_report_txt = "📊 Получить мой отчёт" if language == "ru" else "📊 Hisobotimni olish"
-    upload_report_txt = "📥 Загрузить отчёт фирмы" if language == "ru" else "📥 Firma otchyotini yuklash"
-
-    if txt == back_txt:
-        await update.message.reply_text(
-            "📊 *Hisobotlar va to'lovlar*\n\nBo'limni tanlang:" if language == "uz"
-            else "📊 *Отчёты и оплаты*\n\nВыберите раздел:",
-            parse_mode="Markdown",
-            reply_markup=reports_keyboard(language),
-        )
-        return REPORTS_MENU
-
-    elif txt == firm_send_txt:
-        if not is_admin:
-            await update.message.reply_text(
-                "❌ Bu bo'lim faqat administrator uchun.",
-                reply_markup=payments_keyboard(language, is_admin),
-            )
-            return PAYMENTS_MENU
-        return await cmd_send_firm_files(update, ctx)
-
-    elif txt == my_report_txt:
-        if is_admin:
-            from telegram import ReplyKeyboardMarkup
-            await update.message.reply_text(
-                "🏢 Qaysi firma? Firma nomini kiriting:",
-                reply_markup=ReplyKeyboardMarkup([[back_txt]], resize_keyboard=True),
-            )
-            return ADMIN_FIRM_LOOKUP
-        await get_my_report_handler(update, ctx)
-        return PAYMENTS_MENU
-
-    elif txt == upload_report_txt:
-        if not is_admin:
-            await update.message.reply_text(
-                "❌ Bu bo'lim faqat administrator uchun.",
-                reply_markup=payments_keyboard(language, is_admin),
-            )
-            return PAYMENTS_MENU
-        return await firm_report_enter(update, ctx)
-
-    # Tanilmagan matn
-    await update.message.reply_text(
-        "📊 *Отчёт va to'lovlar*\n\nBo'limni tanlang:" if language == "uz"
-        else "📊 *Отчёт и оплаты*\n\nВыберите раздел:",
-        parse_mode="Markdown",
-        reply_markup=payments_keyboard(language, is_admin),
-    )
-    return PAYMENTS_MENU
-
-
-async def payments_password_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    language = ctx.user_data.get("lang", "uz")
-    txt = update.message.text.strip() if update.message and update.message.text else ""
-    back_txt = "⬅️ Назад" if language == "ru" else "⬅️ Orqaga"
-
-    if txt == back_txt:
-        await update.message.reply_text(
-            "📊 *Отчёт va to'lovlar*\n\nBo'limni tanlang:" if language == "uz"
-            else "📊 *Отчёт и оплаты*\n\nВыберите раздел:",
-            parse_mode="Markdown",
-            reply_markup=payments_keyboard(language, True),
-        )
-        return PAYMENTS_MENU
-
-    if txt == PAYMENTS_PAROL:
-        ctx.user_data["payments_auth"] = True
-        return await _show_firms_report(update, ctx)
-    else:
-        await update.message.reply_text(
-            "❌ Parol noto'g'ri. Qayta urinib ko'ring:" if language == "uz"
-            else "❌ Неверный пароль. Попробуйте снова:",
-        )
-        return PAYMENTS_PASSWORD
-
-
-async def _show_firms_report(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    language = ctx.user_data.get("lang", "uz")
-    firms = await run_read(get_firms_report)
-
-    if not firms:
-        text = (
-            "❌ Hozircha firmalar ro'yxati topilmadi." if language == "uz"
-            else "❌ Список фирм пока не найден."
-        )
-        await update.message.reply_text(text, reply_markup=payments_keyboard(language, True))
-        return PAYMENTS_MENU
-
-    lines = ["🏢 *Firmalarga to'lovlar hisoboti*\n"] if language == "uz" \
-        else ["🏢 *Отчёт по оплатам фирмам*\n"]
-
-    for f in firms:
-        holati = f["holati"].strip().lower()
-        if holati in ("to'langan", "оплачено", "✅", "ha", "да"):
-            belgi = "✅"
-        elif holati in ("to'lanmagan", "не оплачено", "❌", "yo'q", "нет"):
-            belgi = "❌"
-        else:
-            belgi = "⏳"
-        lines.append(f"{belgi} *{f['firma']}* — {f['summa']} ({f['holati']})")
-
-    await update.message.reply_text(
-        "\n".join(lines), parse_mode="Markdown", reply_markup=payments_keyboard(language, True)
-    )
-    return PAYMENTS_MENU
 
 
 def reports_keyboard(language: str = "uz"):
-    """Hisobotlar va to'lovlar bo'limining pastki menyusi."""
-    from telegram import ReplyKeyboardMarkup
-    if language == "ru":
-        return ReplyKeyboardMarkup([
-            ["📊 Отчёт и оплаты"],
-            ["⬅️ Назад"],
-        ], resize_keyboard=True)
-    return ReplyKeyboardMarkup([
-        ["📊 Отчёт va to'lovlar"],
-        ["⬅️ Orqaga"],
-    ], resize_keyboard=True)
-
-
-async def reports_menu_enter(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """'📊 Hisobotlar va to'lovlar' tugmasi bosilganda chaqiriladi."""
-    language = ctx.user_data.get("lang", "uz")
-    text = (
-        "📊 *Отчёты и оплаты*\n\nВыберите раздел:" if language == "ru"
-        else "📊 *Hisobotlar va to'lovlar*\n\nBo'limni tanlang:"
-    )
-    await update.message.reply_text(
-        text, parse_mode="Markdown", reply_markup=reports_keyboard(language)
-    )
-    return REPORTS_MENU
-
-
-async def reports_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Hisobotlar va to'lovlar pastki menyusidagi tugmalarni ishlaydi."""
-    from bot import main_keyboard, T, MENU
-    language = ctx.user_data.get("lang", "uz")
-    txt = update.message.text.strip() if update.message and update.message.text else ""
-
-    back_txt = "⬅️ Назад" if language == "ru" else "⬅️ Orqaga"
-    payments_txt = "📊 Отчёт и оплаты" if language == "ru" else "📊 Отчёт va to'lovlar"
-
-    if txt == back_txt:
-        await update.message.reply_text(
-            T[language]["menu"], reply_markup=main_keyboard(language), parse_mode="Markdown"
-        )
-        return MENU
-
-    elif txt == payments_txt:
-        user_id = update.effective_user.id
-        all_firms = await run_read(get_all_firma_files_by_tid, user_id)
-        if all_firms:
-            if len(all_firms) == 1:
-                return await _send_firm_direct_report(update, ctx, all_firms[0])
-            # Bir nechta firma — tanlash so'rash
-            ctx.user_data["tid_firma_choices"] = all_firms
-            btns = []
-            for f in all_firms:
-                label = f["firma_nomi"]
-                if f.get("shartnoma"):
-                    label += f" ({f['shartnoma']})"
-                btns.append([label])
-            btns.append(["⬅️ Orqaga" if language == "uz" else "⬅️ Назад"])
-            from telegram import ReplyKeyboardMarkup as _RKM
-            await update.message.reply_text(
-                "🏢 Bir nechta firma topildi. Qaysi firma hisobotini ko'rmoqchisiz?"
-                if language == "uz" else
-                "🏢 Найдено несколько фирм. По какой фирме хотите отчёт?",
-                reply_markup=_RKM(btns, resize_keyboard=True, one_time_keyboard=True),
-            )
-            return FIRMA_TID_SELECT
-        if user_id in ADMIN_IDS:
-            return await payments_menu_enter(update, ctx)
-        await update.message.reply_text(
-            "❌ Siz ro'yxatdan o'tmagansiz.\n\n"
-            "Agar siz firma vakili bo'lsangiz, avval \"📝 Ro'yxatdan o'tish\" → "
-            "\"🏢 Firma uchun ro'yxatdan o'tish\" orqali ro'yxatdan o'ting."
-            if language == "uz" else
-            "❌ Вы не зарегистрированы.\n\n"
-            "Если вы представитель фирмы, сначала зарегистрируйтесь через "
-            "\"📝 Регистрация\" → \"🏢 Регистрация как фирма\".",
-            reply_markup=reports_keyboard(language),
-        )
-        return REPORTS_MENU
-
-    # Tanilmagan matn — menyuni qayta ko'rsatamiz
-    await update.message.reply_text(
-        "📊 *Hisobotlar va to'lovlar*\n\nBo'limni tanlang:" if language == "uz"
-        else "📊 *Отчёты и оплаты*\n\nВыберите раздел:",
-        parse_mode="Markdown",
-        reply_markup=reports_keyboard(language),
-    )
-    return REPORTS_MENU
+    """Eski admin "Hisobotlar va to'lovlar" menyusi — endi yagona Hisobotlar menyusi."""
+    from bot import firm_reports_keyboard
+    return firm_reports_keyboard(language, True)
 
 
 
@@ -5270,29 +5047,6 @@ async def admin_firm_lookup_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
     return await _send_firm_direct_report(update, ctx, info)
 
 
-async def get_my_report_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """
-    Firma vakili "📊 Hisobotimni olish" tugmasini bosganda — uning
-    TelegramID'si bo'yicha faylni VA shu oylik to'lov summasini yuboradi
-    (xuddi "Отчёт va to'lovlar" to'g'ridan-to'g'ri bosilganidek).
-    """
-    language = ctx.user_data.get("lang", "uz")
-    user_id = update.effective_user.id
-
-    info = await run_read(get_firma_file_by_telegram_id, user_id)
-
-    if not info:
-        await update.message.reply_text(
-            "❌ Siz firma sifatida ro'yxatdan o'tmagansiz.\n\n"
-            "Avval \"Ro'yxatdan o'tish\" → \"Firma uchun ro'yxatdan o'tish\" "
-            "orqali ro'yxatdan o'ting."
-            if language == "uz" else
-            "❌ Вы не зарегистрированы как фирма."
-        )
-        return
-
-    await _send_firm_direct_report(update, ctx, info)
-
 
 # ─── Postawchik telefon orqali aniqlanish handler ────────────────────────────
 
@@ -6773,13 +6527,20 @@ def get_oplata_callback_handlers():
 
 # ─── States ───────────────────────────────────────────────────────────────────
 
+async def _unified_reports_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    from bot import firm_reports_menu_handler
+    return await firm_reports_menu_handler(update, ctx)
+
+
 def get_sal_states():
     return {
+        # Eski admin menyulari (PAYMENTS_MENU, REPORTS_MENU) ga qaytgan har qanday
+        # oqim endi yagona "📊 Hisobotlar va to'lovlar" menyusiga tushadi.
         PAYMENTS_MENU: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, payments_menu_handler),
+            MessageHandler(filters.TEXT & ~filters.COMMAND, _unified_reports_menu),
         ],
-        PAYMENTS_PASSWORD: [
-            MessageHandler(filters.TEXT & ~filters.COMMAND, payments_password_handler),
+        REPORTS_MENU: [
+            MessageHandler(filters.TEXT & ~filters.COMMAND, _unified_reports_menu),
         ],
         FIRM_UPLOAD_MONTH_PICK: [
             MessageHandler(filters.TEXT & ~filters.COMMAND, firm_upload_month_pick_handler),

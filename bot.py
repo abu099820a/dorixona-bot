@@ -29,7 +29,6 @@ import pandas as pd
 from dori_qidiruv import get_dori_states
 from salary_handlers import (
     get_sal_states,
-    reports_menu_enter, reports_menu_handler, REPORTS_MENU,
     appeal_menu_enter,
     appeal_response_button, appeal_comment_catcher,
     ADMIN_IDS, SUPER_ADMIN_ID, ADMIN_FIRM_REPORT_SEARCH,
@@ -455,9 +454,7 @@ def admin_panel_keyboard(language, uid=None, is_super=False):
 
     rows = []
     row2 = []
-    # Hisobotlar tugmasi — agar subpanellardan biri ruxsat etilgan bo'lsa
-    if _can("hisobot_olish") or _can("hisobot_yuklash") or _can("firma_qoshish"):
-        row2.append(T[language]["reports_btn"])
+    # "📊 Hisobotlar va to'lovlar" bu yerda yo'q — u asosiy menyuda turadi.
     if _can("eksklyuziv"):
         row2.append(T[language]["eksklyuziv_btn"])
     if row2:
@@ -485,6 +482,7 @@ def firm_reports_keyboard(language, is_admin=False, uid=None):
         rows.append([T[language]["get_report_btn"]])
     if is_admin and (uid is None or has_panel(uid, "hisobot_yuklash")):
         rows.append([T[language]["upload_report_btn"]])
+        rows.append(["📤 Firmalarga fayl yuborish" if language == "uz" else "📤 Отправить файлы фирмам"])
     if is_admin and (uid is None or has_panel(uid, "firma_qoshish")):
         rows.append(["➕ Firma qo'shish" if language == "uz" else "➕ Добавить фирму"])
     rows.append([T[language]["back"]])
@@ -759,6 +757,11 @@ async def firm_reports_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TY
         from salary_handlers import firm_report_enter
         return await firm_report_enter(update, ctx)
 
+    elif is_admin and txt in ("📤 Firmalarga fayl yuborish", "📤 Отправить файлы фирмам"):
+        # Admin: bir oyning ZIP/xlsx fayllarini ro'yxatdagi firmalarga yuborish
+        from salary_handlers import cmd_send_firm_files
+        return await cmd_send_firm_files(update, ctx)
+
     elif is_admin and txt in ("➕ Firma qo'shish", "➕ Добавить фирму"):
         # Admin yangi firma qo'shadi
         back_txt_s = T[language]["back"]
@@ -808,13 +811,7 @@ async def admin_panel_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(T[language]["menu"], reply_markup=main_keyboard(language, is_admin, uid=uid), parse_mode="Markdown")
         return MENU
 
-    if txt == T[language]["reports_btn"] and (
-            has_panel(uid, "hisobot_olish") or
-            has_panel(uid, "hisobot_yuklash") or
-            has_panel(uid, "firma_qoshish")):
-        return await reports_menu_enter(update, ctx)
-
-    elif txt == T[language]["eksklyuziv_btn"] and has_panel(uid, "eksklyuziv"):
+    if txt == T[language]["eksklyuziv_btn"] and has_panel(uid, "eksklyuziv"):
         return await cmd_eksklyuziv(update, ctx)
 
     elif uid == SUPER_ADMIN_ID and txt in ("👥 Adminlar", "👥 Администраторы"):
@@ -1201,7 +1198,6 @@ def main():
             ADMIN_PANEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, admin_panel_handler)],
             **get_admin_mgmt_states(),
             FIRM_REPORTS_MENU: [MessageHandler(filters.TEXT & ~filters.COMMAND, firm_reports_menu_handler)],
-            REPORTS_MENU: [MessageHandler(filters.TEXT & ~filters.COMMAND, reports_menu_handler)],
             SEARCH_MENU: [MessageHandler(filters.TEXT & ~filters.COMMAND, search_menu_handler)],
             SEARCH_INPUT: [MessageHandler(filters.TEXT & ~filters.COMMAND, search_handler)],
             **get_dori_states(),
