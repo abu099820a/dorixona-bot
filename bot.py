@@ -1410,7 +1410,11 @@ def main():
     # boshqa fayl bilan adashib nusxalangan edi), shuning uchun ular BOTGA
     # QAYTA ULANMADI. Botning asosiy ishlashiga (registratsiya, davomat,
     # maosh, hisobotlar, murojaatlar, sinxronizatsiya) bu ta'sir qilmaydi.
-    app.run_polling()
+    # MUHIM: allowed_updates ANIQ beriladi. Aks holda Telegram oxirgi marta
+    # (masalan boshqa dastur setWebhook bilan) qo'yilgan ro'yxatni ishlatadi —
+    # 2026-12 da Partner sayti ["message"] qo'ygani uchun tugma bosilishlari
+    # (callback_query, til tanlash) botga umuman kelmay qolgan edi.
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
     main()
