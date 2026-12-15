@@ -1149,6 +1149,31 @@ async def _post_init(app: Application):
         print(f"⚠️ Admin yuklashda xato: {_e}")
 
 
+# ─── Partner sayti bilan bog'lash ─────────────────────────────────────────────
+# Partner saytidagi "Telegram'ni ulash" tugmasi shu botga "/start p_<kod>"
+# havolasini ochadi. Bot bunday xabarni (va "/stop" ni) o'zi ishlamaydi —
+# saytga (/api/tg/hook) uzatadi; sayt Telegram ID ni eslab qoladi va javobni
+# o'zi yozadi. Boshqa barcha xabarlar botning odatiy menyulariga boradi.
+PARTNER_URL = os.getenv("PARTNER_URL", "https://vaksinmed-partner-production.up.railway.app").rstrip("/")
+PARTNER_FILTER = filters.ChatType.PRIVATE & filters.Regex(r"^/(start\s+p_\S+|stop(@\w+)?\s*)$")
+
+
+async def partner_forward(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    import hashlib, httpx
+    from telegram.ext import ApplicationHandlerStop
+    secret = hashlib.sha256(("vm-hook:" + TOKEN).encode()).hexdigest()[:40]
+    try:
+        async with httpx.AsyncClient(timeout=20) as cl:
+            r = await cl.post(f"{PARTNER_URL}/api/tg/hook", json=update.to_dict(),
+                              headers={"X-Telegram-Bot-Api-Secret-Token": secret})
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+    except Exception as e:
+        print(f"[PARTNER] saytga uzatib bo'lmadi: {e}")
+        await update.message.reply_text("⚠️ Сайт билан боғланиб бўлмади. Бироздан кейин қайта уриниб кўринг.")
+    raise ApplicationHandlerStop
+
+
 def main():
     app = (
         Application.builder()
@@ -1230,6 +1255,8 @@ def main():
         ],
         allow_reentry=True,
     )
+    # Partner sayti "/start p_..." va "/stop" — menyulardan OLDIN (group=-3)
+    app.add_handler(MessageHandler(PARTNER_FILTER, partner_forward), group=-3)
     app.add_handler(conv)
 
     # ── Murojaatga "Bajarildi/Bekor qilish" javobi (XAVFSIZ, alohida) ──
