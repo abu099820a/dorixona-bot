@@ -1153,7 +1153,7 @@ async def _post_init(app: Application):
 # Partner saytidagi "Telegram'ni ulash" tugmasi shu botga "/start p_<kod>"
 # havolasini ochadi. Bot bunday xabarni (va "/stop" ni) o'zi ishlamaydi —
 # saytga (/api/tg/hook) uzatadi; sayt Telegram ID ni eslab qoladi va javobni
-# o'zi yozadi. Boshqa barcha xabarlar botning odatiy menyulariga boradi.
+# o'zi yozadi. "/stop" faqat bot adminlari uchun uzatiladi. Boshqa barcha xabarlar botning odatiy menyulariga boradi.
 PARTNER_URL = os.getenv("PARTNER_URL", "https://vaksinmed-partner-production.up.railway.app").rstrip("/")
 PARTNER_FILTER = filters.ChatType.PRIVATE & filters.Regex(r"^/(start\s+p_\S+|stop(@\w+)?\s*)$")
 
@@ -1161,6 +1161,12 @@ PARTNER_FILTER = filters.ChatType.PRIVATE & filters.Regex(r"^/(start\s+p_\S+|sto
 async def partner_forward(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     import hashlib, httpx
     from telegram.ext import ApplicationHandlerStop
+    # "/stop" (saytdan uzish) — faqat bot adminlari uchun. Boshqalar saytdagi
+    # «Тўлов ва кириш» → «Узиш» tugmasi orqali uzadi.
+    if (update.message.text or "").startswith("/stop") and update.effective_user.id not in ADMIN_IDS:
+        await update.message.reply_text(
+            "ℹ️ Telegram'ни узиш учун сайтга киринг → «Тўлов ва кириш» → «Узиш».")
+        raise ApplicationHandlerStop
     secret = hashlib.sha256(("vm-hook:" + TOKEN).encode()).hexdigest()[:40]
     try:
         async with httpx.AsyncClient(timeout=20) as cl:
