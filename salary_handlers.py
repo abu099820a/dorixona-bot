@@ -589,7 +589,6 @@ def find_telegram_id(filename: str, mudir_map: dict) -> str | None:
     return None
 
 
-SALARY_WS_NAME = "Oylik"
 AKSIYA_WS_NAME = "Aksiya"
 
 # Maosh jadvalidagi ustunlar (pozitsiya bo'yicha, 1-indeksda) — YANGI format
@@ -2117,13 +2116,11 @@ def appeal_keyboard(language: str = "uz"):
         return ReplyKeyboardMarkup([
             ["🏢 Фирмам"],
             ["💊 Аптекам (заведующим)"],
-            ["📋 Неотвеченные обращения"],
             ["⬅️ Назад"],
         ], resize_keyboard=True)
     return ReplyKeyboardMarkup([
         ["🏢 Firmalarga"],
         ["💊 Dorixonalarga (mudirlarga)"],
-        ["📋 Javob berilmagan murojaatlar"],
         ["⬅️ Orqaga"],
     ], resize_keyboard=True)
 
@@ -3828,46 +3825,11 @@ async def appeal_menu_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     back_txt = "⬅️ Назад" if language == "ru" else "⬅️ Orqaga"
     firm_txt = "🏢 Фирмам" if language == "ru" else "🏢 Firmalarga"
     dorixona_txt = "💊 Аптекам (заведующим)" if language == "ru" else "💊 Dorixonalarga (mudirlarga)"
-    pending_txt = "📋 Неотвеченные обращения" if language == "ru" else "📋 Javob berilmagan murojaatlar"
 
     if txt == back_txt:
         from bot import main_keyboard, get_lang, MENU
         await update.message.reply_text("📋 Asosiy menyu", reply_markup=main_keyboard(get_lang(ctx)))
         return MENU
-
-    if txt == pending_txt:
-        pending_list = await run_read(get_pending_murojaatlar)
-        if not pending_list:
-            await update.message.reply_text(
-                "✅ Hozircha javob berilmagan murojaatlar yo'q." if language == "uz"
-                else "✅ Нет необращённых обращений.",
-                reply_markup=appeal_keyboard(language),
-            )
-            return APPEAL_MENU
-
-        # TelegramID o'rniga Filial + Ismi ko'rsatish uchun — barcha kerakli
-        # ID lar bo'yicha BITTA so'rov bilan (Farmatsevtlar jadvalidan) topamiz.
-        tids = [str(r.get("TelegramID", "")).strip() for r in pending_list[:30]]
-        info_map = await run_read(get_farmatsevt_info_by_ids, tids)
-
-        lines = ["📋 *Javob berilmagan murojaatlar:*\n"] if language == "uz" else ["📋 *Необращённые обращения:*\n"]
-        for r in pending_list[:30]:
-            sana = r.get("Sana", "")
-            tid = str(r.get("TelegramID", "")).strip()
-            xabar = str(r.get("Xabar", ""))[:60]
-            info = info_map.get(tid)
-            if info and (info.get("filial") or info.get("ismi")):
-                who = f"🏪 {info.get('filial','')} — 👤 {info.get('ismi','')}".strip(" —")
-            else:
-                who = f"🆔 {tid}"
-            lines.append(f"🕐 {sana} | {who}\n📝 {xabar}\n")
-        if len(pending_list) > 30:
-            lines.append(f"... va yana {len(pending_list) - 30} ta")
-
-        await update.message.reply_text(
-            "\n".join(lines), parse_mode="Markdown", reply_markup=appeal_keyboard(language)
-        )
-        return APPEAL_MENU
 
     if txt == firm_txt:
         ctx.user_data["appeal_kind"] = "firm"
@@ -4054,103 +4016,6 @@ async def appeal_koord_confirm_callback(update: Update, ctx: ContextTypes.DEFAUL
     return APPEAL_DORIXONA_MSG
 
 
-MUROJAATLAR_WS_NAME = "Murojaatlar"
-
-
-def _get_murojaatlar_ws():
-    """PHARMACY_SHEET_ID ichidagi "Murojaatlar" jurnalini qaytaradi (bo'lmasa yaratadi)."""
-    client = _get_client()
-    sh = client.open_by_key(PHARMACY_SHEET_ID)
-    try:
-        return sh.worksheet(MUROJAATLAR_WS_NAME)
-    except Exception:
-        ws = sh.add_worksheet(title=MUROJAATLAR_WS_NAME, rows=500, cols=7)
-        ws.update("A1:G1", [["Sana", "TelegramID", "Xabar", "Holati", "Javob", "JavobSana", "JavobBerdi"]])
-        return ws
-
-
-def log_murojaat(telegram_id, xabar: str) -> int:
-    """
-    Yangi yuborilgan murojaatni jurnalga "Kutilmoqda" holatida yozadi.
-    Qaytaradi: yozilgan qator raqami (kelajakda shu qatorni yangilash
-    uchun), yoki xato bo'lsa -1.
-    """
-    try:
-        from datetime import datetime
-        from attendance import UZ_TZ
-        ws = _get_murojaatlar_ws()
-        now_str = datetime.now(UZ_TZ).strftime("%d.%m.%Y %H:%M")
-        ws.append_row(
-            [now_str, str(telegram_id), xabar[:300], "Kutilmoqda", "", "", ""],
-            value_input_option="USER_ENTERED"
-        )
-        return len(ws.get_all_values())
-    except Exception as e:
-        logger.error(f"[MUROJAAT] log_murojaat xato: {e}")
-        return -1
-
-
-def mark_murojaat_answered(row_index: int, javob: str, javob_berdi: str, holati_label: str) -> bool:
-    """Berilgan jurnal qatorini javob bilan yangilaydi (Kutilmoqda -> javob berilgan)."""
-    try:
-        from datetime import datetime
-        from attendance import UZ_TZ
-        if not row_index or row_index < 2:
-            return False
-        ws = _get_murojaatlar_ws()
-        now_str = datetime.now(UZ_TZ).strftime("%d.%m.%Y %H:%M")
-        ws.update_cell(row_index, 4, holati_label)
-        ws.update_cell(row_index, 5, javob)
-        ws.update_cell(row_index, 6, now_str)
-        ws.update_cell(row_index, 7, javob_berdi)
-        return True
-    except Exception as e:
-        logger.error(f"[MUROJAAT] mark_murojaat_answered xato: {e}")
-        return False
-
-
-def get_pending_murojaatlar() -> list:
-    """Hali javob berilmagan ("Kutilmoqda" holatidagi) murojaatlar ro'yxatini qaytaradi."""
-    try:
-        ws = _get_murojaatlar_ws()
-        records = ws.get_all_records()
-        return [r for r in records if str(r.get("Holati", "")).strip() == "Kutilmoqda"]
-    except Exception as e:
-        logger.error(f"[MUROJAAT] get_pending_murojaatlar xato: {e}")
-        return []
-
-
-def get_farmatsevt_info_by_ids(telegram_ids: list) -> dict:
-    """
-    Berilgan TelegramID lar ro'yxati uchun Farmatsevtlar jadvalidan
-    Ismi va Filial ma'lumotini BITTA so'rov bilan (hammasi uchun birga)
-    topib qaytaradi: {"123456789": {"ismi": "...", "filial": "..."}}.
-
-    Har bir murojaat uchun alohida-alohida Sheets so'rovi yubormaslik
-    uchun ishlatiladi (masalan 30 ta murojaat bo'lsa ham — bitta so'rov).
-    Topilmagan TelegramID lar natijada umuman bo'lmaydi.
-    """
-    try:
-        wanted = {str(t).strip() for t in telegram_ids if str(t).strip()}
-        if not wanted:
-            return {}
-        client = _get_client()
-        ws = client.open_by_key(PHARMACY_SHEET_ID).worksheet("Farmatsevtlar")
-        records = ws.get_all_records()
-        result = {}
-        for row in records:
-            tid = str(row.get("TelegramID", "")).strip()
-            if tid and tid in wanted:
-                result[tid] = {
-                    "ismi": str(row.get("Ismi", "")).strip(),
-                    "filial": str(row.get("Filial", "")).strip(),
-                }
-        return result
-    except Exception as e:
-        logger.error(f"[MUROJAAT] get_farmatsevt_info_by_ids xato: {e}")
-        return {}
-
-
 async def _broadcast_send(update, ctx, ids: list, text: str) -> tuple:
     """
     Berilgan TelegramID ro'yxatiga xabar yuboradi. Xabar kimdan
@@ -4186,9 +4051,6 @@ async def _broadcast_send(update, ctx, ids: list, text: str) -> tuple:
                 reply_markup=kb,
             )
             sent += 1
-            row_idx = await run_write(log_murojaat, tid, text)
-            if row_idx and row_idx > 0:
-                log_rows[int(tid)] = row_idx
         except Exception as e:
             failed += 1
             logger.warning(f"[APPEAL] Yuborilmadi ({tid}): {e}")
@@ -4339,8 +4201,6 @@ async def appeal_comment_catcher(update: Update, ctx: ContextTypes.DEFAULT_TYPE)
     except Exception as e:
         logger.warning(f"[APPEAL] Notify chat ga yuborishda xato: {e}")
 
-    if info.get("row_index"):
-        await run_write(mark_murojaat_answered, info["row_index"], comment, info["responder_name"], info["label"])
 
     # MUHIM: shu yerda to'xtatamiz — aks holda xabar yana asosiy
     # ConversationHandler tomonidan ham qayta ishlanib, ikki marta
@@ -4459,9 +4319,6 @@ async def appeal_firm_msg_handler(update: Update, ctx: ContextTypes.DEFAULT_TYPE
                 )
                 sent += 1
                 results.append((firma_nomi, "✅ Yuborildi"))
-                row_idx = await run_write(log_murojaat, tid, text)
-                if row_idx and row_idx > 0:
-                    log_rows[int(tid)] = row_idx
             except Exception as exc:
                 failed += 1
                 exc_short = str(exc)[:80]
@@ -4708,9 +4565,6 @@ async def appeal_dorixona_msg_handler(update: Update, ctx: ContextTypes.DEFAULT_
             sent += 1
             results.append((filial_no, nomi, "✅", "Yuborildi"))
             tid_names[int(tid)] = f"{filial_no} - {nomi}" if filial_no else nomi
-            row_idx = await run_write(log_murojaat, tid, text)
-            if row_idx and row_idx > 0:
-                log_rows[int(tid)] = row_idx
         except Exception as exc:
             failed += 1
             sabab = _tg_error_reason(exc)
@@ -8021,9 +7875,6 @@ async def img_appeal_text_catcher(update: Update, ctx: ContextTypes.DEFAULT_TYPE
             )
             sent += 1
             results.append((filial_no, nomi, "✅", "Yuborildi"))
-            row_idx = await run_write(log_murojaat, tid, txt)
-            if row_idx and row_idx > 0:
-                log_rows[int(tid)] = row_idx
         except Exception as exc:
             failed += 1
             sabab = _tg_error_reason(exc)

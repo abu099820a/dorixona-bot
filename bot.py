@@ -12,7 +12,7 @@ for _k in ("PHARMACY_SHEET_ID", "FILIALLAR_SHEET_ID"):
         os.environ[_k] = _DEFAULT_SHEET
 # Logga: qaysi o'zgaruvchilar bo'sh (qiymatlar chiqmaydi, faqat nomlar)
 _REQUIRED = ["TOKEN", "GOOGLE_CREDENTIALS", "PHARMACY_SHEET_ID", "FILIALLAR_SHEET_ID",
-             "ATTENDANCE_SHEET_ID", "OSTATOK_SHEET_ID", "SALARY_SHEET_ID", "FIRMS_SHEET_ID"]
+             "OSTATOK_SHEET_ID", "SALARY_SHEET_ID", "FIRMS_SHEET_ID"]
 _missing = [k for k in _REQUIRED if not os.environ.get(k)]
 print(f"[ENV] Bo'sh o'zgaruvchilar: {_missing or 'yoq, hammasi bor'}", flush=True)
 print(f"[ENV] PHARMACY_SHEET_ID uzunligi: {len(os.environ.get('PHARMACY_SHEET_ID', ''))} (44 bo'lishi kerak)", flush=True)
